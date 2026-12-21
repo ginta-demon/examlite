@@ -1,360 +1,332 @@
-import * as fbConfigModule from './firebase-config.js';
+// Lớp truy cập dữ liệu: toàn bộ thao tác đi qua Supabase (Postgres + RLS + RPC).
+// Giáo viên và học sinh dùng hai phiên đăng nhập riêng (storageKey khác nhau) để không ghi đè lên nhau.
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
-const LOCAL_EXAMS_KEY = 'huyquiz_exams_v2';
-const LOCAL_SUBMISSIONS_KEY = 'huyquiz_submissions_v2';
-const LOCAL_ADMIN_SESSION_KEY = 'huyquiz_admin_session_v2';
-const CHUNK_SIZE = 5;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const firebaseConfig =
-  fbConfigModule.firebaseConfig ||
-  fbConfigModule.FIREBASE_CONFIG ||
-  fbConfigModule.config ||
-  fbConfigModule.default ||
-  {};
+let teacherClient = null;
+let studentClient = null;
 
-const hasValidFirebaseConfig = Boolean(
-  firebaseConfig &&
-    firebaseConfig.apiKey &&
-    !String(firebaseConfig.apiKey).includes('YOUR_') &&
-    !String(firebaseConfig.apiKey).includes('REPLACE_') &&
-    firebaseConfig.projectId
-);
-
-let fbApp = null;
-let fbAuth = null;
-let fbDb = null;
-let fbMod = null;
-let cloudActive = false;
-let initPromise = null;
-
-/**
- * Khởi tạo kết nối Firebase (nếu có cấu hình hợp lệ) hoặc tự động chuyển sang LocalStorage Demo Mode.
- * Được export dưới tên initBackend để tương thích 100% với app.js.
- */
-export async function initBackend() {
-  if (!hasValidFirebaseConfig) {
-    cloudActive = false;
-    return { mode: 'local', cloud: false };
-  }
-  if (fbDb && fbAuth) {
-    cloudActive = true;
-    return { mode: 'cloud', cloud: true };
-  }
-  if (initPromise) return initPromise;
-
-  initPromise = (async () => {
-    try {
-      const [appPkg, authPkg, fsPkg] = await Promise.all([
-        import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
-        import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),
-        import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')
-      ]);
-
-      fbApp = appPkg.getApps().length ? appPkg.getApp() : appPkg.initializeApp(firebaseConfig);
-      fbAuth = authPkg.getAuth(fbApp);
-      fbDb = fsPkg.getFirestore(fbApp);
-      fbMod = { ...authPkg, ...fsPkg };
-      cloudActive = true;
-      return { mode: 'cloud', cloud: true };
-    } catch (err) {
-      console.warn('Không khởi tạo được Firebase SDK, chuyển sang LocalStorage Mode:', err);
-      cloudActive = false;
-      return { mode: 'local', cloud: false };
-    }
-  })();
-
-  return initPromise;
+function makeClient(storageKey) {
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { storageKey, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  });
 }
 
-async function ensureFirebase() {
-  const res = await initBackend();
-  return Boolean(res?.cloud && fbDb && fbAuth);
+function teacher() {
+  if (!teacherClient) teacherClient = makeClient('huyquiz-teacher-auth');
+  return teacherClient;
 }
 
-export function isCloudMode() {
-  return cloudActive || hasValidFirebaseConfig;
+function student() {
+  if (!studentClient) studentClient = makeClient('huyquiz-student-auth');
+  return studentClient;
 }
 
-/* ==================== QUẢN LÝ PHIÊN ĐĂNG NHẬP ADMIN ==================== */
-
-export async function getCurrentAdmin() {
-  if (await ensureFirebase()) {
-    return new Promise((resolve) => {
-      const unsub = fbMod.onAuthStateChanged(fbAuth, (user) => {
-        unsub();
-        resolve(user ? { uid: user.uid, email: user.email } : null);
-      });
-    });
-  }
-
-  try {
-    const raw = sessionStorage.getItem(LOCAL_ADMIN_SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
+export function isBackendConfigured() {
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 }
 
-export async function signInAdmin(email, password) {
-  if (await ensureFirebase()) {
-    const cred = await fbMod.signInWithEmailAndPassword(fbAuth, email, password);
-    return { uid: cred.user.uid, email: cred.user.email };
-  }
+/* ==================== LỖI ==================== */
 
-  if (email === 'admin@demo.local' && password === 'admin123') {
-    const demoUser = { uid: 'demo-admin', email };
-    sessionStorage.setItem(LOCAL_ADMIN_SESSION_KEY, JSON.stringify(demoUser));
-    return demoUser;
-  }
-  throw new Error('Sai email hoặc mật khẩu Demo (admin@demo.local / admin123).');
+// Mã lỗi do database ném ra (RAISE EXCEPTION) -> thông báo tiếng Việt
+const ERROR_MESSAGES = {
+  invalid_code: 'Mã lớp không đúng. Hãy kiểm tra lại với giáo viên.',
+  invalid_name: 'Vui lòng nhập họ và tên.',
+  not_enrolled: 'Bạn chưa vào lớp của đề này.',
+  not_open_yet: 'Đề chưa đến giờ mở.',
+  closed: 'Đề đã đóng.',
+  no_attempts_left: 'Bạn đã dùng hết số lượt làm bài.',
+  exam_not_published: 'Đề này chưa được mở.',
+  already_submitted: 'Bài làm đã được nộp.',
+  deadline_passed: 'Đã hết giờ làm bài.',
+  attempt_not_found: 'Không tìm thấy bài làm.',
+  not_submitted: 'Bài làm chưa được nộp.',
+  assignment_not_found: 'Không tìm thấy đề được giao.',
+  exam_not_found: 'Không tìm thấy đề thi.',
+  not_authenticated: 'Phiên đăng nhập đã hết hạn. Hãy tải lại trang.',
+  title_required: 'Vui lòng nhập tên đề thi.',
+  invalid_manual_scores: 'Điểm chấm không hợp lệ.',
+  invalid_answers: 'Dữ liệu bài làm không hợp lệ.',
+  answers_too_large: 'Bài làm quá lớn để lưu.',
+  question_id_conflict: 'Trùng mã câu hỏi. Hãy tải lại trang rồi thử lại.',
+  not_found: 'Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.',
+};
+
+export function friendlyError(err) {
+  const msg = String(err?.message || err || '');
+  const codes = Object.keys(ERROR_MESSAGES).sort((a, b) => b.length - a.length);
+  const hit = codes.find((code) => msg.includes(code));
+  if (hit) return ERROR_MESSAGES[hit];
+  return msg || 'Có lỗi xảy ra. Hãy thử lại.';
 }
 
-export async function signOutAdmin() {
-  if (await ensureFirebase()) {
-    await fbMod.signOut(fbAuth);
-    return;
-  }
-  sessionStorage.removeItem(LOCAL_ADMIN_SESSION_KEY);
+function unwrap(res) {
+  if (res.error) throw res.error;
+  return res.data;
 }
 
-/* ==================== HELPER LOCAL STORAGE ==================== */
+/* ==================== GIÁO VIÊN: XÁC THỰC ==================== */
 
-function readLocalArray(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+export async function getTeacher() {
+  const { data } = await teacher().auth.getUser();
+  return data?.user ? { uid: data.user.id, email: data.user.email } : null;
 }
 
-function writeLocalArray(key, arr) {
-  localStorage.setItem(key, JSON.stringify(arr));
+export async function signInTeacher(email, password) {
+  const { data, error } = await teacher().auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return { uid: data.user.id, email: data.user.email };
 }
 
-/* ==================== QUẢN LÝ ĐỀ THI (HỖ TRỢ QUESTION CHUNKS CHỐNG TRÀN 1MB) ==================== */
+// Trả về { needsConfirmation: true } nếu dự án bật xác nhận email
+export async function signUpTeacher(email, password, displayName) {
+  const { data, error } = await teacher().auth.signUp({
+    email,
+    password,
+    options: { data: { display_name: displayName || '' } },
+  });
+  if (error) throw error;
+  if (!data.session) return { needsConfirmation: true };
+  return { uid: data.user.id, email: data.user.email };
+}
 
-async function hydrateExamChunks(examDoc) {
-  if (!examDoc.isChunked || !(await ensureFirebase())) {
+export async function signOutTeacher() {
+  await teacher().auth.signOut();
+}
+
+async function teacherId() {
+  const t = await getTeacher();
+  if (!t) throw new Error('not_authenticated');
+  return t.uid;
+}
+
+/* ==================== GIÁO VIÊN: LỚP HỌC ==================== */
+
+export async function listClasses() {
+  return unwrap(await teacher().from('classes')
+    .select('id, name, join_code, created_at')
+    .order('created_at', { ascending: false }));
+}
+
+export async function createClass(name) {
+  const uid = await teacherId();
+  return unwrap(await teacher().from('classes')
+    .insert({ teacher_id: uid, name: String(name).trim() })
+    .select()
+    .single());
+}
+
+export async function deleteClass(classId) {
+  return unwrap(await teacher().from('classes').delete().eq('id', classId));
+}
+
+export async function listRoster(classId) {
+  return unwrap(await teacher().from('enrollments')
+    .select('id, student_name, student_info, joined_at')
+    .eq('class_id', classId)
+    .order('joined_at', { ascending: true }));
+}
+
+/* ==================== GIÁO VIÊN: ĐỀ THI ==================== */
+
+// Chuyển câu hỏi từ database sang định dạng "draft" mà trình soạn thảo đang dùng
+function toDraftQuestion(row) {
+  const body = row.body || {};
+  const key = (Array.isArray(row.question_keys) ? row.question_keys[0] : row.question_keys) || {};
+  const answer = key.answer;
+  const base = {
+    id: row.id,
+    type: row.type,
+    points: Number(row.points) || 1,
+    text: body.text || '',
+    imageUrl: body.imageUrl || '',
+    explanation: key.explanation || '',
+    explanationImageUrl: key.explanation_image || '',
+  };
+  if (row.type === 'multiple_choice') {
     return {
-      ...examDoc,
-      questions: Array.isArray(examDoc.questions) ? examDoc.questions : []
+      ...base,
+      options: Array.isArray(body.options) ? body.options : ['', '', '', ''],
+      correctAnswer: typeof answer === 'string' ? answer : 'A',
     };
   }
+  if (row.type === 'true_false') {
+    return {
+      ...base,
+      subItems: (Array.isArray(body.subItems) ? body.subItems : []).map((s) => ({
+        key: s.key,
+        text: s.text || '',
+        correct: Boolean(answer && answer[s.key]),
+      })),
+    };
+  }
+  if (row.type === 'short_answer') {
+    return { ...base, correctAnswer: typeof answer === 'string' ? answer : '' };
+  }
+  return base;
+}
 
-  const qChunks = fbMod.query(
-    fbMod.collection(fbDb, 'exams', examDoc.id, 'questionChunks'),
-    fbMod.orderBy('chunkIndex', 'asc')
-  );
-  const snap = await fbMod.getDocs(qChunks);
-  const mergedQuestions = [];
-  snap.forEach((docSnap) => {
-    const d = docSnap.data();
-    if (Array.isArray(d.questions)) mergedQuestions.push(...d.questions);
-  });
-
+// Chuyển câu hỏi từ trình soạn thảo sang payload của RPC save_exam
+function fromDraftQuestion(q) {
+  const type = q.type || 'multiple_choice';
+  const body = { text: q.text || q.questionText || '' };
+  if (q.imageUrl) body.imageUrl = q.imageUrl;
+  let answer = null;
+  if (type === 'multiple_choice') {
+    body.options = [0, 1, 2, 3].map((i) => String(q.options?.[i] ?? ''));
+    answer = String(q.correctAnswer || 'A').trim().toUpperCase();
+  } else if (type === 'true_false') {
+    const items = Array.isArray(q.subItems) ? q.subItems : [];
+    body.subItems = items.map((it) => ({ key: it.key, text: it.text || '' }));
+    answer = Object.fromEntries(items.map((it) => [it.key, Boolean(it.correct)]));
+  } else if (type === 'short_answer') {
+    answer = String(q.correctAnswer || '').trim();
+  }
   return {
-    ...examDoc,
-    questions: mergedQuestions
+    id: UUID_RE.test(q.id || '') ? q.id : undefined,
+    type,
+    points: Math.max(0.01, Number(q.points) || 1),
+    body,
+    answer,
+    explanation: q.explanation || '',
+    explanationImage: q.explanationImageUrl || '',
   };
 }
 
-export async function listAllExams() {
-  if (await ensureFirebase()) {
-    const snap = await fbMod.getDocs(fbMod.collection(fbDb, 'exams'));
-    const rawExams = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const fullExams = await Promise.all(rawExams.map((ex) => hydrateExamChunks(ex)));
-    return fullExams.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  }
-
-  return readLocalArray(LOCAL_EXAMS_KEY).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-}
-
-export async function listPublishedExams() {
-  const all = await listAllExams();
-  return all.filter((ex) => ex.published !== false);
-}
-
-export async function getExamById(examId) {
-  if (!examId) return null;
-  if (await ensureFirebase()) {
-    const ref = fbMod.doc(fbDb, 'exams', examId);
-    const snap = await fbMod.getDoc(ref);
-    if (!snap.exists()) return null;
-    return await hydrateExamChunks({ id: snap.id, ...snap.data() });
-  }
-
-  const all = readLocalArray(LOCAL_EXAMS_KEY);
-  return all.find((x) => x.id === examId) || null;
-}
-
-export async function saveExam(examDraft) {
-  const now = Date.now();
-  const questions = (examDraft.questions || []).map((q, idx) => ({
-    ...q,
-    id: q.id || `q_${now}_${idx + 1}`,
-    text: q.text || q.questionText || '',
-    points: Number(q.points) || 1
-  }));
-
-  if (await ensureFirebase()) {
-    const examRef = examDraft.id
-      ? fbMod.doc(fbDb, 'exams', examDraft.id)
-      : fbMod.doc(fbMod.collection(fbDb, 'exams'));
-
-    const existingChunks = await fbMod.getDocs(
-      fbMod.collection(fbDb, 'exams', examRef.id, 'questionChunks')
-    );
-    const cleanupBatch = fbMod.writeBatch(fbDb);
-    existingChunks.forEach((chDoc) => cleanupBatch.delete(chDoc.ref));
-    await cleanupBatch.commit();
-
-    const totalChunks = Math.ceil(questions.length / CHUNK_SIZE);
-    const batch = fbMod.writeBatch(fbDb);
-
-    batch.set(
-      examRef,
-      {
-        id: examRef.id,
-        title: examDraft.title || 'Đề thi mới',
-        description: examDraft.description || '',
-        durationMinutes: Number(examDraft.durationMinutes) || 60,
-        published: examDraft.published !== false,
-        shuffleQuestions: Boolean(examDraft.shuffleQuestions),
-        showSolutionAfterSubmit: examDraft.showSolutionAfterSubmit !== false,
-        questionCount: questions.length,
-        isChunked: true,
-        chunkCount: totalChunks,
-        createdAt: examDraft.createdAt || now,
-        updatedAt: now
-      },
-      { merge: true }
-    );
-
-    for (let i = 0; i < totalChunks; i++) {
-      const slice = questions.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-      const chunkRef = fbMod.doc(
-        fbDb,
-        'exams',
-        examRef.id,
-        'questionChunks',
-        String(i).padStart(4, '0')
-      );
-      batch.set(chunkRef, {
-        chunkIndex: i,
-        questions: slice
-      });
-    }
-
-    await batch.commit();
-    return examRef.id;
-  }
-
-  const all = readLocalArray(LOCAL_EXAMS_KEY);
-  const examId = examDraft.id || `exam_${now}`;
-  const record = {
-    ...examDraft,
-    id: examId,
+function toDraftExam(row) {
+  const questions = (row.questions || [])
+    .slice()
+    .sort((a, b) => a.position - b.position)
+    .map(toDraftQuestion);
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description || '',
+    durationMinutes: row.duration_minutes,
+    published: row.is_published,
+    shuffleQuestions: row.shuffle_questions,
+    showSolutionAfterSubmit: row.show_solutions_after_submit,
+    createdAt: Date.parse(row.created_at) || 0,
+    updatedAt: Date.parse(row.updated_at) || 0,
     questions,
-    createdAt: examDraft.createdAt || now,
-    updatedAt: now
   };
-  const existingIdx = all.findIndex((x) => x.id === examId);
-  if (existingIdx >= 0) all[existingIdx] = record;
-  else all.unshift(record);
-  writeLocalArray(LOCAL_EXAMS_KEY, all);
-  return examId;
+}
+
+const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions, show_solutions_after_submit, is_published, created_at, updated_at, questions(id, type, points, position, body, question_keys(answer, explanation, explanation_image))';
+
+export async function listExams() {
+  const rows = unwrap(await teacher().from('exams').select(EXAM_SELECT).order('updated_at', { ascending: false }));
+  return rows.map(toDraftExam);
+}
+
+export async function getExamDraft(examId) {
+  const rows = unwrap(await teacher().from('exams').select(EXAM_SELECT).eq('id', examId));
+  return rows[0] ? toDraftExam(rows[0]) : null;
+}
+
+export async function saveExam(draft) {
+  const payload = {
+    id: UUID_RE.test(draft.id || '') ? draft.id : null,
+    title: String(draft.title || '').trim(),
+    description: draft.description || '',
+    durationMinutes: Number(draft.durationMinutes) || 60,
+    shuffleQuestions: Boolean(draft.shuffleQuestions),
+    showSolutionAfterSubmit: draft.showSolutionAfterSubmit !== false,
+    isPublished: draft.published !== false,
+    questions: (draft.questions || []).map(fromDraftQuestion),
+  };
+  return unwrap(await teacher().rpc('save_exam', { p_exam: payload }));
 }
 
 export async function deleteExam(examId) {
-  if (await ensureFirebase()) {
-    const chunksSnap = await fbMod.getDocs(
-      fbMod.collection(fbDb, 'exams', examId, 'questionChunks')
-    );
-    const batch = fbMod.writeBatch(fbDb);
-    chunksSnap.forEach((d) => batch.delete(d.ref));
-    batch.delete(fbMod.doc(fbDb, 'exams', examId));
-    await batch.commit();
-    return;
-  }
-
-  const filtered = readLocalArray(LOCAL_EXAMS_KEY).filter((x) => x.id !== examId);
-  writeLocalArray(LOCAL_EXAMS_KEY, filtered);
+  return unwrap(await teacher().from('exams').delete().eq('id', examId));
 }
 
-/* ==================== QUẢN LÝ BÀI NỘP & CHẤM ĐIỂM ==================== */
+/* ==================== GIÁO VIÊN: GIAO ĐỀ, BÀI NỘP, THỐNG KÊ ==================== */
 
-export async function listSubmissions() {
-  if (await ensureFirebase()) {
-    const snap = await fbMod.getDocs(fbMod.collection(fbDb, 'submissions'));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
-  }
-
-  return readLocalArray(LOCAL_SUBMISSIONS_KEY).sort(
-    (a, b) => (b.submittedAt || 0) - (a.submittedAt || 0)
-  );
+export async function listAssignments(examId) {
+  return unwrap(await teacher().from('exam_assignments')
+    .select('id, class_id, opens_at, closes_at, max_attempts, classes(name)')
+    .eq('exam_id', examId));
 }
 
-export async function saveSubmission(submissionData) {
-  const now = Date.now();
-  const payload = {
-    ...submissionData,
-    submittedAt: now
-  };
-
-  if (await ensureFirebase()) {
-    const subRef = fbMod.doc(fbMod.collection(fbDb, 'submissions'));
-    await fbMod.setDoc(subRef, { ...payload, id: subRef.id });
-    return subRef.id;
-  }
-
-  const all = readLocalArray(LOCAL_SUBMISSIONS_KEY);
-  const subId = `sub_${now}`;
-  all.unshift({ ...payload, id: subId });
-  writeLocalArray(LOCAL_SUBMISSIONS_KEY, all);
-  return subId;
+export async function assignExam({ examId, classId, opensAt, closesAt, maxAttempts }) {
+  return unwrap(await teacher().rpc('assign_exam', {
+    p_exam_id: examId,
+    p_class_id: classId,
+    p_opens_at: opensAt || null,
+    p_closes_at: closesAt || null,
+    p_max_attempts: Number(maxAttempts) || 1,
+  }));
 }
 
-export async function updateSubmissionGrade(submissionId, patch) {
-  if (await ensureFirebase()) {
-    const ref = fbMod.doc(fbDb, 'submissions', submissionId);
-    await fbMod.setDoc(ref, { ...patch, gradedAt: Date.now() }, { merge: true });
-    return;
-  }
+export async function listAttempts(examId) {
+  return unwrap(await teacher().from('attempts')
+    .select('id, student_name, student_info, attempt_no, started_at, submitted_at, score, max_score, tab_switches, exam_assignments!inner(exam_id, classes(name))')
+    .eq('exam_assignments.exam_id', examId)
+    .order('submitted_at', { ascending: false, nullsFirst: false }));
+}
 
-  const all = readLocalArray(LOCAL_SUBMISSIONS_KEY);
-  const idx = all.findIndex((s) => s.id === submissionId);
-  if (idx >= 0) {
-    all[idx] = { ...all[idx], ...patch, gradedAt: Date.now() };
-    writeLocalArray(LOCAL_SUBMISSIONS_KEY, all);
+export async function getAttemptDetail(attemptId) {
+  return unwrap(await teacher().rpc('get_attempt_detail', { p_attempt_id: attemptId }));
+}
+
+export async function gradeAttempt(attemptId, manualScores) {
+  return unwrap(await teacher().rpc('grade_attempt', { p_attempt_id: attemptId, p_manual: manualScores }));
+}
+
+export async function unassignExam(assignmentId) {
+  return unwrap(await teacher().from('exam_assignments').delete().eq('id', assignmentId));
+}
+
+export async function getExamStats(examId) {
+  return unwrap(await teacher().rpc('exam_stats', { p_exam_id: examId }));
+}
+
+/* ==================== HỌC SINH (ẨN DANH) ==================== */
+
+// Tạo phiên ẩn danh nếu chưa có. Mỗi trình duyệt là một học sinh.
+async function ensureStudent() {
+  const { data } = await student().auth.getSession();
+  if (!data.session) {
+    unwrap(await student().auth.signInAnonymously());
   }
 }
 
-export async function deleteSubmission(submissionId) {
-  if (await ensureFirebase()) {
-    await fbMod.deleteDoc(fbMod.doc(fbDb, 'submissions', submissionId));
-    return;
-  }
-
-  const filtered = readLocalArray(LOCAL_SUBMISSIONS_KEY).filter((s) => s.id !== submissionId);
-  writeLocalArray(LOCAL_SUBMISSIONS_KEY, filtered);
+export async function joinClass(code, name, info) {
+  await ensureStudent();
+  return unwrap(await student().rpc('join_class', {
+    p_code: String(code || '').trim(),
+    p_name: String(name || '').trim(),
+    p_info: String(info || '').trim(),
+  }));
 }
 
-export async function getUsageStats() {
-  let bytes = 0;
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      const v = localStorage.getItem(k) || '';
-      bytes += (k.length + v.length) * 2;
-    }
-  } catch {
-    bytes = 0;
-  }
-  const kb = bytes / 1024;
-  const formattedSize = kb > 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb.toFixed(1)} KB`;
-  return { bytes, formattedSize };
+export async function listMyAssignments() {
+  await ensureStudent();
+  return unwrap(await student().rpc('my_assignments'));
+}
+
+export async function startAttempt(assignmentId) {
+  await ensureStudent();
+  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId }));
+}
+
+export async function saveProgress(attemptId, answers) {
+  return unwrap(await student().rpc('save_progress', { p_attempt_id: attemptId, p_answers: answers }));
+}
+
+export async function logTabSwitch(attemptId) {
+  return unwrap(await student().rpc('log_tab_switch', { p_attempt_id: attemptId }));
+}
+
+export async function submitAttempt(attemptId) {
+  return unwrap(await student().rpc('submit_attempt', { p_attempt_id: attemptId }));
+}
+
+export async function getResult(attemptId) {
+  await ensureStudent();
+  return unwrap(await student().rpc('get_result', { p_attempt_id: attemptId }));
 }

@@ -1,0 +1,17 @@
+{
+  "name": "huyquiz",
+  "private": true,
+  "description": "HuyQuiz - nền tảng thi trắc nghiệm (static frontend + Supabase backend)",
+  "scripts": {
+    "supabase": "supabase",
+    "start:db": "supabase start",
+    "reset:db": "supabase db reset",
+    "test": "node tests/integration.mjs"
+  },
+  "devDependencies": {
+    "supabase": "2.122.1"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0"
+  }
+}
