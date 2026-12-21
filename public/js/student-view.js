@@ -296,25 +296,6 @@ function renderQuestionCard(q, idx) {
   '</div>';
 }
 
-function renderTrackerHtml() {
-  return run.questions.map((q, idx) => {
-    if (q.type !== 'multiple_choice') {
-      return '<div class="exam-tracker-question" data-tracker-question="' + idx + '">' +
-        '<button type="button" class="exam-tracker-jump" data-jump-question="' + idx + '">Câu ' + (idx + 1) + '</button>' +
-        '<span class="exam-tracker-selected" data-tracker-selected="' + idx + '">Chưa làm</span></div>';
-    }
-    const options = MC_LETTERS.map((letter, i) => {
-      const text = String(q.body?.options?.[i] ?? '').trim();
-      return '<button type="button" class="exam-tracker-option" data-tracker-option="' + idx + '" data-answer="' + letter + '" title="' + escapeHtml(text) + '">' +
-        '<strong>' + letter + '</strong><span>' + formatRichQuestionHtml(text) + '</span></button>';
-    }).join('');
-    return '<div class="exam-tracker-question" data-tracker-question="' + idx + '">' +
-      '<button type="button" class="exam-tracker-jump" data-jump-question="' + idx + '">Câu ' + (idx + 1) + '</button>' +
-      '<span class="exam-tracker-selected" data-tracker-selected="' + idx + '">Chưa làm</span>' +
-      '<div class="exam-tracker-options">' + options + '</div></div>';
-  }).join('');
-}
-
 function renderTaking(container) {
   run.container = container;
   const total = run.questions.length;
@@ -331,12 +312,13 @@ function renderTaking(container) {
     '<div class="exam-taking-layout">' +
       '<div class="stack" id="student-questions-list">' + run.questions.map(renderQuestionCard).join('') + '</div>' +
       '<aside class="exam-progress-sidebar"><div class="card exam-progress-card">' +
-        '<strong id="exam-progress-text"></strong>' +
-        '<div class="muted" id="exam-progress-remaining" style="font-size:0.82rem;"></div>' +
-        '<div class="exam-progress-track" aria-hidden="true" style="margin-top:0.55rem;"><div id="exam-progress-bar" class="exam-progress-bar"></div></div>' +
+        '<div class="exam-progress-summary">' +
+          '<strong id="exam-progress-text"></strong>' +
+          '<div class="muted" id="exam-progress-remaining" style="font-size:0.82rem;"></div>' +
+          '<div class="exam-progress-track" aria-hidden="true" style="margin-top:0.55rem;"><div id="exam-progress-bar" class="exam-progress-bar"></div></div>' +
+        '</div>' +
         '<div class="exam-question-nav">' + run.questions.map((_, i) =>
           '<button type="button" class="exam-progress-dot" data-progress-question="' + i + '" data-jump-question="' + i + '">' + (i + 1) + '</button>').join('') + '</div>' +
-        '<div class="exam-tracker-list">' + renderTrackerHtml() + '</div>' +
       '</div></aside>' +
     '</div>' +
     '<div class="card row-between" style="flex-wrap:wrap;gap:0.75rem;">' +
@@ -378,14 +360,6 @@ function renderTaking(container) {
     input.addEventListener('input', () => setAnswer(input.dataset.qid, input.value));
   });
 
-  container.querySelectorAll('[data-tracker-option]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.trackerOption);
-      const q = run.questions[idx];
-      const radio = [...list.querySelectorAll('.stu-mc[data-qid="' + q.id + '"]')].find((r) => r.value === btn.dataset.answer);
-      if (radio) { radio.checked = true; setAnswer(q.id, radio.value); }
-    });
-  });
   container.querySelectorAll('[data-jump-question]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = list.querySelector('#qcard-' + btn.dataset.jumpQuestion);
@@ -485,21 +459,6 @@ function updateProgressUi() {
     const value = run.answers[q.id];
     const done = isOpenQuestionAnswered(q.type, value);
     container.querySelectorAll('[data-progress-question="' + idx + '"]').forEach((dot) => dot.classList.toggle('is-answered', done));
-
-    const selected = container.querySelector('[data-tracker-selected="' + idx + '"]');
-    if (selected) {
-      let label = 'Chưa làm';
-      if (q.type === 'multiple_choice' && value) label = 'Đã chọn ' + String(value);
-      else if (q.type === 'true_false' && value && typeof value === 'object') {
-        label = Object.entries(value).map(([k, v]) => k + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ');
-      } else if (q.type !== 'multiple_choice' && q.type !== 'true_false' && value && String(value).trim()) {
-        label = 'Đã nhập: ' + String(value).trim();
-      }
-      selected.textContent = label;
-    }
-    container.querySelectorAll('[data-tracker-option="' + idx + '"]').forEach((opt) => {
-      opt.classList.toggle('is-selected', value === opt.dataset.answer);
-    });
   });
 }
 

@@ -119,7 +119,7 @@
 
     .exam-progress-sidebar {
       position: sticky;
-      top: 7.5rem;
+      top: 9.25rem;
       z-index: 29;
       justify-self: stretch;
     }
@@ -129,6 +129,16 @@
       box-sizing: border-box;
       max-height: calc(100vh - 9rem);
       overflow-y: auto;
+      padding-top: 0.75rem;
+    }
+
+    .exam-progress-summary {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #ffffff;
+      padding-bottom: 0.65rem;
+      border-bottom: 1px solid #dbeafe;
     }
 
     .exam-progress-track {
@@ -148,14 +158,14 @@
     }
 
     .exam-question-nav {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(34px, 1fr));
       gap: 0.35rem;
       margin-top: 0.65rem;
     }
 
     .exam-progress-dot {
-      width: 34px;
+      width: 100%;
       height: 34px;
       border: 1px solid #cbd5e1;
       border-radius: 7px;
@@ -172,79 +182,6 @@
       color: #ffffff;
     }
 
-    .exam-tracker-list {
-      display: grid;
-      gap: 0.55rem;
-      margin-top: 0.75rem;
-      padding-top: 0.75rem;
-      border-top: 1px solid #dbeafe;
-    }
-
-    .exam-tracker-question {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 0.35rem 0.5rem;
-      padding: 0.55rem;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #f8fafc;
-    }
-
-    .exam-tracker-jump {
-      border: none;
-      background: transparent;
-      color: #1d4ed8;
-      font-weight: 800;
-      text-align: left;
-      cursor: pointer;
-      padding: 0;
-    }
-
-    .exam-tracker-selected {
-      color: #64748b;
-      font-size: 0.72rem;
-      text-align: right;
-      align-self: center;
-    }
-
-    .exam-tracker-options {
-      grid-column: 1 / -1;
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 0.35rem;
-    }
-
-    .exam-tracker-option {
-      min-width: 0;
-      min-height: 38px;
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      background: #fff;
-      color: #334155;
-      font-size: 0.72rem;
-      line-height: 1.25;
-      padding: 0.35rem;
-      cursor: pointer;
-      text-align: left;
-    }
-
-    .exam-tracker-option span {
-      min-width: 0;
-      overflow-wrap: anywhere;
-    }
-
-    .exam-tracker-option.is-long {
-      grid-column: 1 / -1;
-    }
-
-    .exam-tracker-option.is-selected {
-      border-color: #2563eb;
-      background: #dbeafe;
-      color: #1e40af;
-    }
 
     @media (max-width: 959px) {
       .exam-taking-layout {
@@ -256,7 +193,7 @@
         right: 0.75rem;
         bottom: 0.75rem;
         top: auto;
-        width: min(360px, calc(100vw - 1.5rem));
+        width: min(300px, calc(100vw - 1.5rem));
         max-height: 45vh;
         overflow-y: auto;
       }
