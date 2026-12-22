@@ -37,6 +37,7 @@ import {
   initFormValidation,
   enableDialogBackdropClose
 } from './ui-helpers.js';
+import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
 
@@ -146,6 +147,8 @@ let adminState = {
   activeTab: 'exams',
   editingExam: null,
   pdfPages: [],
+  expectedCount: null,
+  checkOnlyIssues: false,
   submissionFilterExamId: 'all'
 };
 
@@ -290,6 +293,18 @@ async function renderAdminDashboard(container, admin) {
         <p class="muted" style="font-size:0.9rem; line-height:1.5;">
           Khi nhập Gemini API Key, hệ thống dùng AI Vision đọc chuẩn 99% công thức LaTeX, tách riêng Lời giải và <strong>tự động khoanh vùng cắt đồ thị TikZ / bảng biến thiên</strong> sang ảnh WebP sắc nét. Nếu để trống, hệ thống dùng bộ đọc PDF cục bộ (Spatial Masking).
         </p>
+        <details class="ai-key-guide" style="font-size:0.88rem; line-height:1.5; border:1px solid #dbeafe; border-radius:8px; padding:0.6rem 0.8rem; background:#f8fafc;">
+          <summary style="cursor:pointer; font-weight:700; color:#1d4ed8;">Hướng dẫn lấy Gemini API Key (miễn phí)</summary>
+          <ol style="margin:0.5rem 0 0 1.2rem; padding:0; display:grid; gap:0.3rem;">
+            <li>Mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio - trang API Keys</a> và đăng nhập bằng tài khoản Google.</li>
+            <li>Nhấn <strong>Create API key</strong>. Chọn một dự án Google Cloud có sẵn, hoặc để hệ thống tạo dự án mới.</li>
+            <li>Sao chép khóa (thường bắt đầu bằng <code>AIza</code>), dán vào ô bên dưới rồi nhấn <strong>Lưu cấu hình</strong>.</li>
+            <li>Khóa mới mặc định ở gói Free, không cần bật thanh toán cho các model miễn phí. Giới hạn số lượt gọi mỗi phút và mỗi ngày có thể thay đổi; xem trên trang API Keys.</li>
+            <li>Một số model chỉ dùng được ở gói trả phí. Nếu nhập đề báo lỗi không truy cập được model, kiểm tra lại trạng thái gói của khóa trên trang API Keys.</li>
+            <li>Khóa sai hoặc có khoảng trắng thừa sẽ bị từ chối. Hãy dán lại khóa, không sửa tay.</li>
+          </ol>
+          <p style="margin:0.5rem 0 0; color:#92400e;"><strong>Lưu ý:</strong> với gói Free, Google có thể dùng nội dung gửi đi để cải thiện sản phẩm. Chỉ tải lên đề thi, không tải lên thông tin cá nhân của học sinh. Khóa chỉ lưu trên trình duyệt này; không chia sẻ khóa cho người khác.</p>
+        </details>
         <div class="field">
           <label for="gemini-api-key-input">Gemini API Key (Chỉ lưu cục bộ trên trình duyệt của bạn)</label>
           <input type="password" id="gemini-api-key-input" placeholder="AIzaSy..." value="${escapeHtml(savedApiKey)}">
@@ -341,6 +356,7 @@ async function renderAdminDashboard(container, admin) {
   container.querySelector('#btn-create-new-exam').addEventListener('click', () => {
     adminState.editingExam = createEmptyExamDraft();
     adminState.pdfPages = [];
+    adminState.expectedCount = null;
     adminState.activeTab = 'editor';
     renderAdminDashboard(container, admin);
   });
@@ -453,6 +469,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
       if (found) {
         adminState.editingExam = structuredClone(found);
         adminState.pdfPages = [];
+    adminState.expectedCount = null;
         adminState.activeTab = 'editor';
         renderAdminDashboard(rootContainer, admin);
       }
@@ -686,6 +703,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
         </div>
       </div>
 
+      <div id="import-check-bar"></div>
       <div id="staging-questions-list" class="stack"></div>
       ${
         draft.questions.length
@@ -755,6 +773,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       if (result?.pdfPages?.length) {
         adminState.pdfPages = result.pdfPages;
       }
+      adminState.expectedCount = Number(result?.meta?.expectedCount) || null;
 
       if (!importedQuestions.length) {
         showToast('Không tìm thấy câu hỏi hợp lệ trong file này.', 'error');
@@ -884,6 +903,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       adminState.activeTab = 'exams';
       adminState.editingExam = null;
       adminState.pdfPages = [];
+    adminState.expectedCount = null;
       await renderAdminDashboard(rootContainer, admin);
     } catch (err) {
       console.error(err);
@@ -909,7 +929,94 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
   );
 }
 
+/** Thanh tóm tắt kết quả kiểm tra sau import */
+function renderCheckBar(summary) {
+  if (!summary.total) return '';
+  const globals = summary.globalIssues
+    .map((i) => `<div style="color:${CHECK_LEVEL_COLOR[i.level]}; font-size:0.88rem; font-weight:600;">⛔ ${escapeHtml(i.message)}</div>`)
+    .join('');
+  return `<div class="card stack" style="gap:0.45rem; border:1px solid #e2e8f0;">
+    <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+      <strong>Kiểm tra sau import</strong>
+      <span style="font-size:0.9rem;">✅ ${summary.ok} đạt · ⚠️ ${summary.warn} cảnh báo · ❌ ${summary.error} lỗi</span>
+    </div>
+    ${globals}
+    <label style="font-size:0.85rem; display:flex; gap:0.4rem; align-items:center; cursor:pointer;">
+      <input type="checkbox" id="import-check-only-issues" ${adminState.checkOnlyIssues ? 'checked' : ''}> Chỉ hiện câu cần kiểm tra
+    </label>
+  </div>`;
+}
+
+/** Khung cảnh báo trong từng thẻ câu hỏi */
+function renderCardCheck(item) {
+  if (!item || !item.issues.length) return '';
+  const color = CHECK_LEVEL_COLOR[item.level];
+  return `<div class="import-check-banner" style="border:1px solid ${color}; background:#ffffff; border-radius:8px; padding:0.5rem 0.7rem; font-size:0.85rem; margin-bottom:0.4rem;">
+    <strong style="color:${color};">${CHECK_LEVEL_LABEL[item.level]}</strong>
+    <ul style="margin:0.3rem 0 0 1.1rem; padding:0;">
+      ${item.issues.map((i) => `<li style="color:${CHECK_LEVEL_COLOR[i.level]};">${escapeHtml(i.message)}</li>`).join('')}
+    </ul>
+  </div>`;
+}
+
+/** Mở trang PDF gốc bên cạnh nội dung đã import để đối chiếu */
+async function openPdfPageViewer(pageNum, q) {
+  let dialog = document.getElementById('pdf-page-view-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'pdf-page-view-dialog';
+    dialog.className = 'modal';
+    dialog.style.cssText = 'max-width:1100px; width:96%; border-radius:12px; border:1px solid #cbd5e1; padding:1.25rem;';
+    document.body.appendChild(dialog);
+  }
+  const page = adminState.pdfPages.find((p) => p.pageNumber === pageNum) || adminState.pdfPages[0];
+  if (!page) {
+    showToast('Không còn trang PDF trong bộ nhớ. Hãy import lại file.', 'error');
+    return;
+  }
+  if (!page.canvas && typeof page.getCanvas === 'function') {
+    page.canvas = await page.getCanvas();
+  }
+  const opts = Array.isArray(q?.options) ? q.options : [];
+  dialog.innerHTML = `
+    <form method="dialog" class="stack" style="gap:0.75rem;">
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <h3 style="margin:0;">Đối chiếu Câu ${q?.number ?? ''} với trang ${pageNum} của PDF</h3>
+        <button type="submit" class="btn btn-outline">Đóng</button>
+      </div>
+      <div style="display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:1rem; align-items:start;">
+        <div id="pdf-page-view-scroll" style="overflow:auto; max-height:75vh; border:1px solid #e2e8f0; border-radius:8px;"></div>
+        <div class="stack" style="gap:0.5rem; max-height:75vh; overflow:auto; font-size:0.9rem;">
+          <div class="muted" style="font-size:0.78rem; font-weight:700;">NỘI DUNG ĐÃ IMPORT (LaTeX thô)</div>
+          <div style="white-space:pre-wrap; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.6rem;">${escapeHtml(q?.text || '')}</div>
+          ${opts.map((o, i) => `<div>${'ABCD'[i] || ''}. ${escapeHtml(o)}</div>`).join('')}
+          <div><strong>Đáp án:</strong> ${escapeHtml(q?.correctAnswer || '(chưa có)')}</div>
+        </div>
+      </div>
+    </form>`;
+  if (page.canvas) {
+    const copy = document.createElement('canvas');
+    copy.width = page.canvas.width;
+    copy.height = page.canvas.height;
+    copy.getContext('2d').drawImage(page.canvas, 0, 0);
+    copy.style.width = '100%';
+    copy.style.height = 'auto';
+    dialog.querySelector('#pdf-page-view-scroll').appendChild(copy);
+  }
+  dialog.showModal();
+}
+
 function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin) {
+  const check = checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount });
+  const barEl = listEl.parentElement?.querySelector('#import-check-bar');
+  if (barEl) {
+    barEl.innerHTML = renderCheckBar(check.summary);
+    barEl.querySelector('#import-check-only-issues')?.addEventListener('change', (e) => {
+      adminState.checkOnlyIssues = e.target.checked;
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
+  }
+
   if (!draft.questions.length) {
     listEl.innerHTML = `
       <div class="card muted" style="text-align:center; padding:2rem;">
@@ -937,7 +1044,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
             ];
 
       return `
-        <div class="card stack" data-q-index="${idx}" style="border-left:4px solid #2563eb;">
+        <div class="card stack" data-q-index="${idx}" data-check-level="${check.items[idx]?.level || 'ok'}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[check.items[idx]?.level || 'ok']};${adminState.checkOnlyIssues && check.items[idx]?.level === 'ok' ? 'display:none;' : ''}">${renderCardCheck(check.items[idx])}
           <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
             <div class="row" style="gap:0.5rem; align-items:center; flex-wrap:wrap;">
               <strong>Câu ${idx + 1}</strong>
@@ -957,6 +1064,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                   ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
                   : ''
               }
+              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${q.sourcePage}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
               <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
                 🖼️ Tải ảnh
                 <input type="file" class="q-image-upload" accept="image/*" style="display:none;">
@@ -1066,6 +1174,13 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
       `;
     })
     .join('');
+
+  listEl.querySelectorAll('.btn-view-page').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.closest('[data-q-index]')?.dataset.qIndex);
+      openPdfPageViewer(Number(btn.dataset.page) || 1, draft.questions[idx]);
+    });
+  });
 
   listEl.querySelectorAll('[data-q-index]').forEach((cardEl) => {
     const idx = Number(cardEl.dataset.qIndex);

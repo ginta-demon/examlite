@@ -843,6 +843,30 @@ async function parseDocxBlob(blobOrFile, onProgress = () => {}) {
       );
       if (!rows.length) continue;
 
+      // Bảng đáp án dạng lưới: hàng "Câu | 1 | 2 | ..." và hàng "Đáp án | A | B | ..." (lặp lại theo khối 10 câu)
+      const gridHeaderIdx = rows.findIndex((r) => /^Câu$/i.test((r[0] || '').replace(/\$/g, '').trim()));
+      const hasAnswerRow = rows.some((r) => /^Đáp\s*án$/i.test((r[0] || '').replace(/\$/g, '').trim()));
+      if (gridHeaderIdx >= 0 && hasAnswerRow) {
+        let header = rows[gridHeaderIdx];
+        for (const r of rows) {
+          const label = (r[0] || '').replace(/\$/g, '').trim();
+          if (/^Câu$/i.test(label)) {
+            header = r;
+            continue;
+          }
+          if (!/^Đáp\s*án$/i.test(label)) continue;
+          header.forEach((cell, j) => {
+            if (j === 0) return;
+            const num = Number(String(cell).replace(/\$/g, '').trim());
+            const val = String(r[j] || '').replace(/\$/g, '').trim();
+            if (Number.isInteger(num) && num > 0 && val) {
+              answerTableMap.set(num, /^[A-D]$/i.test(val) ? val.toUpperCase() : val);
+            }
+          });
+        }
+        continue;
+      }
+
       const flatCells = rows.flat().map((c) => c.replace(/\$/g, '').trim());
       const ansPairs = flatCells.filter((c) => /^\d+\s*[.:\-)]\s*[A-D]$/i.test(c));
 
@@ -885,12 +909,43 @@ async function parseDocxBlob(blobOrFile, onProgress = () => {}) {
   onProgress('Đang hoàn thiện danh sách câu hỏi và gán đáp án...', 90);
   const questions = parseStructuredExamLines(extractedLines, imageTokenMap);
 
+  // Bảng đáp án cuối đề là nguồn chính xác nhất: ghi đè đáp án mặc định (parser đặt 'A' khi chưa biết)
   questions.forEach((q, idx) => {
     const qNum = q.number || idx + 1;
-    if (!q.correctAnswer && answerTableMap.has(qNum)) {
-      q.correctAnswer = answerTableMap.get(qNum);
+    if (answerTableMap.has(qNum)) {
+      const ans = answerTableMap.get(qNum);
+      q.correctAnswer = ans;
+      // Đáp án dạng chữ cái chỉ có ở trắc nghiệm: nếu đề bài bị đọc thiếu phương án thì vẫn giữ là trắc nghiệm
+      if (/^[A-D]$/.test(ans) && q.type !== 'multiple_choice') {
+        q.type = 'multiple_choice';
+      }
+      if (q.type === 'multiple_choice') {
+        while (q.options.length < 4) q.options.push('');
+      }
     }
   });
+
+  // Câu có trong bảng đáp án nhưng không đọc được tiêu đề (ví dụ tiêu đề nằm trong text box):
+  // tạo câu giữ chỗ để số câu đúng và giáo viên biết cần nhập lại đề bài.
+  const haveNumbers = new Set(questions.map((q) => q.number));
+  answerTableMap.forEach((answer, num) => {
+    if (haveNumbers.has(num)) return;
+    const isChoice = /^[A-D]$/.test(answer);
+    questions.push({
+      id: `q_missing_${num}`,
+      number: num,
+      type: isChoice ? 'multiple_choice' : 'short_answer',
+      points: 1,
+      text: `(Câu ${num} không đọc được tự động từ file Word. Hãy nhập lại đề bài.)`,
+      options: isChoice ? ['', '', '', ''] : [],
+      subItems: [],
+      correctAnswer: answer,
+      explanation: '',
+      imageUrl: '',
+      sourcePage: 1
+    });
+  });
+  questions.sort((a, b) => (a.number || 0) - (b.number || 0));
 
   return questions;
 }
@@ -898,6 +953,15 @@ async function parseDocxBlob(blobOrFile, onProgress = () => {}) {
 /* ============================================================================
  * PHẦN 2: BỘ BÓC TÁCH CẤU TRÚC ĐỀ THI CHUẨN VIỆT NAM (4 PHẦN)
  * ============================================================================ */
+
+/** Dòng chỉ chứa nhãn trục/số lẻ lấy từ hình vẽ (ví dụ "y", "3", "−1", "O", "−−") */
+function isFigureLabelJunk(line) {
+  return /^[\s−\-–—+()\[\]\d.,:;xyO|′']{1,10}$/.test(String(line || '').trim());
+}
+
+function dedupeConsecutive(lines) {
+  return lines.filter((l, i) => i === 0 || l !== lines[i - 1]);
+}
 
 export function parseStructuredExamLines(rawLines, imageTokenMap = new Map()) {
   const questions = [];
@@ -921,7 +985,7 @@ export function parseStructuredExamLines(rawLines, imageTokenMap = new Map()) {
     };
 
     const cleanText = normalizeMathText(pullImages(currentQ.qLines.join('\n')));
-    const cleanExp = normalizeMathText(pullImages(currentQ.solLines.join('\n')));
+    const cleanExp = normalizeMathText(pullImages(dedupeConsecutive(currentQ.solLines.filter((l) => !isFigureLabelJunk(l))).join('\n')));
 
     const number = currentQ.number || questions.length + 1;
     const normalizedOptions = splitInlineOptions(
@@ -974,7 +1038,13 @@ export function parseStructuredExamLines(rawLines, imageTokenMap = new Map()) {
       sourcePage: currentQ.sourcePage || 1
     };
 
-    if (qObj.text) questions.push(qObj);
+    // Không bỏ im lặng câu có đáp án nhưng đề bài không đọc được (thường gặp khi đề bài nằm trong text box)
+    if (qObj.text) {
+      questions.push(qObj);
+    } else if (qObj.options.length >= 2) {
+      qObj.text = `(Đề bài câu ${qObj.number} không đọc được tự động. Hãy kiểm tra và sửa lại.)`;
+      questions.push(qObj);
+    }
     currentQ = null;
   };
 
