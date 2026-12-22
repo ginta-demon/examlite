@@ -12,7 +12,7 @@ Yêu cầu: Node.js 18+ và Docker Desktop.
 npm install
 npx supabase start        # lần đầu tải các image Docker (vài GB)
 npx supabase db reset     # áp dụng migration
-npm test                  # kiểm thử backend (63 kiểm tra, số hiện tại theo kết quả `npm test`)
+npm test                  # kiểm thử backend (71 kiểm tra, số hiện tại theo kết quả `npm test`)
 python3 -m http.server 8080 -d public
 ```
 
@@ -28,6 +28,10 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 3. **Authentication → Email**: giáo viên đăng ký bằng email. Nếu bật xác nhận email, giáo viên phải mở email trước khi đăng nhập. Email mặc định của Supabase bị giới hạn số lượng mỗi giờ; có thể cấu hình SMTP (ví dụ Resend, gói miễn phí) khi cần.
 4. Sửa `public/js/config.js` bằng **Project URL** và **anon (publishable) key** của dự án. Không đưa service_role key vào frontend.
 5. Đẩy mã nguồn lên GitHub, import vào Vercel. Không cần build command; `vercel.json` đã trỏ thư mục `public`.
+6. (Tùy chọn) Bật **AI dùng chung** để giáo viên không có khóa Gemini riêng vẫn nhập được đề bằng AI:
+   - `npx supabase functions deploy gemini-proxy` (sau khi `supabase link`);
+   - `npx supabase secrets set GEMINI_API_KEY=<khóa Gemini>`. Khóa nằm trên server, không đưa vào repo hay trình duyệt;
+   - trong `public/js/config.js` đặt `SHARED_AI_ENABLED = true`, rồi đẩy lên Vercel.
 
 ### Giới hạn của gói miễn phí (kiểm tra trang giá để cập nhật)
 - **Supabase Free**: dự án bị tạm dừng sau 7 ngày không hoạt động; 500 MB database; giới hạn số lượt gọi auth.
@@ -48,13 +52,16 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - Hình ảnh đề thi đang lưu dạng base64 trong database. Nên chuyển sang Supabase Storage khi dữ liệu lớn lên.
 - Chống gian lận hiện chỉ ghi nhận số lần học sinh rời tab, không chặn.
 - Dữ liệu cũ trên Firebase không được chuyển sang. Đề cần nhập lại bằng chức năng import.
-- Khóa Gemini (nhập đề bằng AI) vẫn lưu trong trình duyệt của giáo viên.
+- Khóa Gemini riêng của giáo viên vẫn lưu trong trình duyệt. Khi bật AI dùng chung, khóa dùng chung nằm trên server (secret `GEMINI_API_KEY`).
 
 ## 5. Gói và giới hạn
 
 - Mỗi giáo viên được dùng thử đầy đủ 7 ngày. Với giáo viên đã có sẵn, 7 ngày bắt đầu tính từ lúc chạy migration `20260104000000_trial_quota.sql`; với giáo viên mới, từ lúc đăng ký.
-- Sau 7 ngày, tài khoản chuyển sang gói miễn phí với tối đa 3 đề. Giới hạn này chỉ áp dụng khi tạo đề mới; sửa đề đã có không bị chặn, và xóa một đề sẽ trả lại một lượt tạo.
+- Sau 7 ngày, tài khoản chuyển sang gói miễn phí với tối đa 20 đề. Giới hạn này chỉ áp dụng khi tạo đề mới; sửa đề đã có không bị chặn, và xóa một đề sẽ trả lại một lượt tạo.
 - Việc kiểm tra số đề chạy trên server bằng trigger BEFORE INSERT trên bảng `exams` (không phải bên trong `save_exam`), mã lỗi `exam_quota_reached`.
+- AI dùng chung (khi bật): 30 lượt mỗi giáo viên mỗi tháng, đếm bằng `ai_consume()` (hằng số `_ai_monthly_limit()`). Mỗi lần gọi Gemini, kể cả lần thử lại, đều tính một lượt.
+- Ngân hàng câu hỏi: lưu câu từ editor (nút "Lưu vào ngân hàng") và thêm lại vào đề khác. Chỉ chủ sở hữu xem được.
+- Xuất điểm: tab Bài nộp có CSV và Excel (.xlsx, hai sheet: điểm từng bài nộp và tỉ lệ đúng từng câu).
 - Thanh toán chưa được triển khai. Hộp "Gói & giá" chỉ có nút "Liên hệ", chưa có giá.
 
 ## 6. Cấu trúc thư mục

@@ -300,9 +300,9 @@ function renderTaking(container) {
   run.container = container;
   const total = run.questions.length;
 
-  container.innerHTML = '<div class="stack">' +
-    '<div class="card row-between" style="position:sticky;top:64px;z-index:30;background:#ffffff;border:2px solid #bfdbfe;flex-wrap:wrap;gap:0.75rem;">' +
-      '<div><h2 style="margin:0;font-size:1.15rem;">' + escapeHtml(run.title) + '</h2>' +
+  container.innerHTML = '<div class="stack exam-taking-root">' +
+    '<div class="card row-between exam-taking-head">' +
+      '<div><h2 class="exam-taking-title">' + escapeHtml(run.title) + '</h2>' +
         '<div class="muted" style="font-size:0.85rem;">Thí sinh: <strong>' + escapeHtml(run.studentName) + '</strong> · <span id="save-status">Bài làm được lưu tự động</span></div></div>' +
       '<div class="row" style="gap:0.75rem;align-items:center;">' +
         '<div id="student-timer" style="padding:0.4rem 0.85rem;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;font-weight:800;font-size:1.1rem;color:#1d4ed8;font-variant-numeric:tabular-nums;">⏱️ --:--</div>' +
@@ -313,8 +313,9 @@ function renderTaking(container) {
       '<div class="stack" id="student-questions-list">' + run.questions.map(renderQuestionCard).join('') + '</div>' +
       '<aside class="exam-progress-sidebar"><div class="card exam-progress-card">' +
         '<div class="exam-progress-summary">' +
-          '<strong id="exam-progress-text"></strong>' +
-          '<div class="muted" id="exam-progress-remaining" style="font-size:0.82rem;"></div>' +
+          '<div class="exam-progress-head"><div><strong id="exam-progress-text"></strong>' +
+          '<div class="muted" id="exam-progress-remaining" style="font-size:0.82rem;"></div></div>' +
+          '<button type="button" class="btn btn-outline exam-nav-toggle" id="btn-exam-nav-toggle" aria-expanded="false">Danh sách câu</button></div>' +
           '<div class="exam-progress-track" aria-hidden="true" style="margin-top:0.55rem;"><div id="exam-progress-bar" class="exam-progress-bar"></div></div>' +
         '</div>' +
         '<div class="exam-question-nav">' + run.questions.map((_, i) =>
@@ -360,6 +361,17 @@ function renderTaking(container) {
     input.addEventListener('input', () => setAnswer(input.dataset.qid, input.value));
   });
 
+  // Điện thoại: danh sách câu là ngăn kéo mở/đóng, tự đóng sau khi chọn câu
+  const sidebarEl = container.querySelector('.exam-progress-sidebar');
+  const navToggleEl = container.querySelector('#btn-exam-nav-toggle');
+  const setNavOpen = (open) => {
+    sidebarEl?.classList.toggle('is-open', open);
+    navToggleEl?.setAttribute('aria-expanded', String(open));
+  };
+  navToggleEl?.addEventListener('click', () => setNavOpen(!sidebarEl.classList.contains('is-open')));
+  container.querySelectorAll('[data-jump-question]').forEach((btn) => btn.addEventListener('click', () => {
+    if (window.matchMedia('(max-width: 959px)').matches) setNavOpen(false);
+  }));
   container.querySelectorAll('[data-jump-question]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = list.querySelector('#qcard-' + btn.dataset.jumpQuestion);

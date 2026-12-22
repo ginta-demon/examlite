@@ -1106,3 +1106,39 @@
   font-size: 0.925rem;
   white-space: pre-wrap;
   }
+
+/* ===== Giao diện điện thoại: thanh trên gọn, làm bài có ngăn kéo danh sách câu ở dưới ===== */
+.topbar-inner { max-width: 1180px; margin: 0 auto; padding: 0.75rem 1rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.topbar-brand { text-decoration: none; color: #0f172a; font-weight: 800; font-size: 1.15rem; display: flex; align-items: center; gap: 0.5rem; }
+.topbar-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.topbar-nav .btn { white-space: nowrap; }
+.exam-taking-head { position: sticky; top: 64px; z-index: 30; background: #ffffff; border: 2px solid #bfdbfe; flex-wrap: wrap; gap: 0.75rem; }
+.exam-taking-title { margin: 0; font-size: 1.15rem; }
+.exam-progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
+.exam-nav-toggle { display: none; }
+
+@media (max-width: 959px) {
+  .topbar { position: static; }
+  .topbar-inner { padding: 0.6rem 0.75rem; gap: 0.5rem; }
+  .topbar-brand { font-size: 1rem; }
+  .topbar-nav { width: 100%; justify-content: space-between; flex-wrap: nowrap; }
+  .topbar-nav .btn { flex: 1 1 0; min-width: 0; padding: 0.45rem 0.5rem; font-size: 0.88rem; text-align: center; }
+  #app-version-pill { font-size: 0.72rem; padding: 0.25rem 0.45rem; }
+
+  .exam-taking-head { top: 0; padding: 0.6rem 0.75rem; }
+  .exam-taking-title { font-size: 1rem; }
+  .exam-taking-root { padding-bottom: 5.5rem; }
+
+  .exam-progress-sidebar {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 35;
+    width: auto; max-height: none; overflow: visible;
+    background: #ffffff; border-top: 1px solid #bfdbfe; box-shadow: 0 -8px 24px rgb(15 23 42 / 0.12);
+  }
+  .exam-progress-card { max-height: none; overflow: visible; border: none; box-shadow: none; margin: 0; padding: 0.6rem 0.75rem; }
+  .exam-progress-summary { border-bottom: none; padding-bottom: 0; }
+  .exam-progress-track { width: 100%; }
+  .exam-nav-toggle { display: inline-flex; font-size: 0.85rem; padding: 0.3rem 0.7rem; white-space: nowrap; }
+  .exam-question-nav { display: none; grid-template-columns: repeat(10, minmax(0, 1fr)); max-height: 40vh; overflow-y: auto; }
+  .exam-progress-sidebar.is-open .exam-question-nav { display: grid; }
+  .exam-progress-dot { height: 36px; }
+}

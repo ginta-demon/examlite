@@ -236,6 +236,35 @@ export async function getMyPlan() {
   };
 }
 
+// Token phiên giáo viên, dùng cho AI dùng chung (Edge Function gemini-proxy đọc token này để trừ lượt).
+export async function getTeacherAccessToken() {
+  const { data } = await teacher().auth.getSession();
+  return data?.session?.access_token || '';
+}
+
+// Ngân hàng câu hỏi cá nhân (bảng question_bank, RLS chỉ cho chủ sở hữu).
+// body giữ nguyên hình dạng bản nháp câu hỏi trong editor (text, options, subItems, correctAnswer...).
+function bankBodyOf(question) {
+  const { id, number, sourcePage, vectorFigure, ...rest } = question || {};
+  return JSON.parse(JSON.stringify(rest));
+}
+
+export async function listBankQuestions() {
+  const rows = unwrap(await teacher().from('question_bank').select('id, body, created_at').order('created_at', { ascending: false }));
+  return rows.map((r) => ({ id: r.id, question: r.body || {} }));
+}
+
+export async function addBankQuestion(question) {
+  const { data } = await teacher().auth.getUser();
+  const uid = data?.user?.id;
+  if (!uid) throw new Error('not_authenticated');
+  return unwrap(await teacher().from('question_bank').insert({ teacher_id: uid, body: bankBodyOf(question) }).select('id').single());
+}
+
+export async function deleteBankQuestion(bankId) {
+  return unwrap(await teacher().from('question_bank').delete().eq('id', bankId));
+}
+
 // 'full': đáp án + lời giải + đúng/sai từng câu; 'marks': chỉ đúng/sai từng câu;
 // 'score': chỉ hiện tổng điểm. Đề cũ (chưa có show_item_results) suy ra từ show_solutions_after_submit.
 export const RESULT_VISIBILITY = ['full', 'marks', 'score'];

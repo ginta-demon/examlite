@@ -71,6 +71,11 @@ export function checkQuestion(q) {
     issues.push(issue('warn', 'math_dollar', 'Công thức có thể sai: số dấu $ không cân.'));
   }
 
+  // Hình vector trong Word không trích xuất được thành ảnh: nhắc giáo viên bổ sung
+  if (q.vectorFigure && !q.imageUrl) {
+    issues.push(issue('warn', 'figure_vector', 'Câu có hình vẽ dạng vector trong Word, chưa tự trích xuất được. Hãy tải ảnh hoặc cắt từ PDF.'));
+  }
+
   if (FIGURE_RE.test(text) && !q.imageUrl) {
     issues.push(issue('warn', 'figure_missing', 'Đề nhắc tới hình/đồ thị nhưng chưa có ảnh.'));
   }
