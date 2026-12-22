@@ -1,4 +1,4 @@
-# HuyQuiz - Nền tảng thi trắc nghiệm
+# ExamLite - Nền tảng thi trắc nghiệm
 
 Giao diện HTML/JS thuần (không cần bước build), backend là **Supabase** (Postgres + Auth + RLS + RPC), triển khai tĩnh trên **Vercel**.
 

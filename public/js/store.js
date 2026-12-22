@@ -15,12 +15,12 @@ function makeClient(storageKey) {
 }
 
 function teacher() {
-  if (!teacherClient) teacherClient = makeClient('huyquiz-teacher-auth');
+  if (!teacherClient) teacherClient = makeClient('examlite-teacher-auth');
   return teacherClient;
 }
 
 function student() {
-  if (!studentClient) studentClient = makeClient('huyquiz-student-auth');
+  if (!studentClient) studentClient = makeClient('examlite-student-auth');
   return studentClient;
 }
 

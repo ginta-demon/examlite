@@ -9,7 +9,7 @@ import {
   escapeHtml, formatRichQuestionHtml, renderMath, formatDuration, formatDateTime, showToast,
 } from './ui-helpers.js';
 
-const PROFILE_KEY = 'huyquiz_student_profile_v2';
+const PROFILE_KEY = 'examlite_student_profile_v2';
 const MC_LETTERS = ['A', 'B', 'C', 'D'];
 const SAVE_DEBOUNCE_MS = 800;
 const TAB_SWITCH_COOLDOWN_MS = 3000;

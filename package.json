@@ -1,7 +1,7 @@
 {
-  "name": "huyquiz",
+  "name": "examlite",
   "private": true,
-  "description": "HuyQuiz - nền tảng thi trắc nghiệm (static frontend + Supabase backend)",
+  "description": "ExamLite - nền tảng thi trắc nghiệm (static frontend + Supabase backend)",
   "scripts": {
     "supabase": "supabase",
     "start:db": "supabase start",

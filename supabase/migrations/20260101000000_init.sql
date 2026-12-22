@@ -1,5 +1,5 @@
 -- =====================================================================
--- HuyQuiz - Giai đoạn 1: schema, phân quyền (RLS) và logic chấm điểm phía server
+-- ExamLite - Giai đoạn 1: schema, phân quyền (RLS) và logic chấm điểm phía server
 -- Chạy: npx supabase db reset (local) hoặc dán vào SQL Editor của Supabase.
 -- =====================================================================
 
@@ -19,7 +19,7 @@ declare
   i int;
 begin
   for i in 0..7 loop
-    out_code := out_code || substr(alphabet, (get_byte(b, i) % 32) + 1, 1);
+    out_code := out_code || substr(alphabet, (get_byte(b, i) % length(alphabet)) + 1, 1);
   end loop;
   return out_code;
 end $$;

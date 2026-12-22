@@ -1,10 +1,10 @@
 # Tài Liệu Kiến Trúc & Bộ Mã Nguồn Nâng Cấp Toàn Diện Hệ Thống Import Đề Thi (`PDF`, `DOCX`, `TXT`, `CSV`, `JSON`)
 
-Tài liệu này cung cấp kiến trúc xử lý triệt để lỗi công thức toán học, ký tự đặc biệt, bảng số liệu và hình ảnh minh họa cho dự án `huy-web`, đồng thời bổ sung **luồng xử lý chuẩn xác $100\%$ cho file Word / Google Docs (`.docx`)** cùng mã nguồn hoàn chỉnh để tích hợp trực tiếp vào `public/js/`.
+Tài liệu này cung cấp kiến trúc xử lý triệt để lỗi công thức toán học, ký tự đặc biệt, bảng số liệu và hình ảnh minh họa cho dự án `ExamLite`, đồng thời bổ sung **luồng xử lý chuẩn xác $100\%$ cho file Word / Google Docs (`.docx`)** cùng mã nguồn hoàn chỉnh để tích hợp trực tiếp vào `public/js/`.
 
 ---
 
-## PHẦN 1: Tổng Quan Kiến Trúc Đa Định Dạng (`huy-web` v2.0)
+## PHẦN 1: Tổng Quan Kiến Trúc Đa Định Dạng (`ExamLite` v2.0)
 
 ### 1. Bảng phân tích bản chất từng định dạng đầu vào
 

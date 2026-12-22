@@ -38,7 +38,7 @@ import {
   enableDialogBackdropClose
 } from './ui-helpers.js';
 
-const GEMINI_KEY_STORAGE = 'huyquiz_gemini_api_key_v1';
+const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
 
 let activeImportGuard = null;
 
@@ -65,7 +65,7 @@ function addImportLeaveWarning(container, fileName) {
   };
   const onVisibility = () => {
     if (document.hidden) {
-      document.title = `⏳ ${fileName || 'Đang import đề thi'} - HuyQuiz`;
+      document.title = `⏳ ${fileName || 'Đang import đề thi'} - ExamLite`;
     } else {
       document.title = originalTitle;
       if (typeof showToast === 'function') {
