@@ -5,6 +5,10 @@ import {
   signOutTeacher as signOutAdmin,
   friendlyError,
   listExams,
+  getTeacherAccessToken,
+  listBankQuestions,
+  addBankQuestion,
+  deleteBankQuestion,
   saveExam,
   deleteExam,
   listClasses,
@@ -39,10 +43,32 @@ import {
   enableDialogBackdropClose
 } from './ui-helpers.js';
 import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
-import { verifyFlaggedQuestionsWithAI } from './parser.js';
+import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SHARED_AI_ENABLED } from './config.js';
+import { buildXlsx } from './xlsx-export.js';
 import { resultVisibilityOf, RESULT_VISIBILITY } from './store.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
+// Phải khớp _free_exam_limit() trong supabase/migrations/20260105000000_free_limit_20.sql
+const FREE_EXAM_LIMIT = 20;
+
+// Khóa AI đang dùng: khóa Gemini riêng nếu có; không có thì AI dùng chung (khi đã bật ở config.js)
+function currentAiKey() {
+  const own = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  if (own) return own;
+  return SHARED_AI_ENABLED ? SHARED_AI_KEY : '';
+}
+
+// Gọi Gemini qua Edge Function gemini-proxy bằng token của giáo viên đang đăng nhập
+async function sharedGeminiRequest(modelId, body) {
+  const token = await getTeacherAccessToken();
+  return fetch(`${SUPABASE_URL}/functions/v1/gemini-proxy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ model: modelId, body }),
+  });
+}
+setSharedGeminiFetcher(sharedGeminiRequest);
 const ONBOARDING_DISMISSED_STORAGE = 'examlite_onboarding_dismissed_v1';
 
 let activeImportGuard = null;
@@ -272,7 +298,7 @@ function renderOnboardingCard({ hasKey, hasClass, hasExam, dismissed }) {
     return `<div><button type="button" class="btn btn-outline" id="btn-onboarding-show" style="padding:0.2rem 0.7rem; font-size:0.85rem;">Hiện lại hướng dẫn</button></div>`;
   }
   const steps = [
-    { id: 'key', done: hasKey, text: 'Nhập Gemini API Key để import đề từ PDF/ảnh bằng AI', action: 'Xem hướng dẫn lấy khóa' },
+    { id: 'key', done: hasKey, text: SHARED_AI_ENABLED ? 'Tùy chọn: nhập Gemini API Key riêng để import đề từ PDF/ảnh (nếu không có, dùng AI dùng chung)' : 'Nhập Gemini API Key để import đề từ PDF/ảnh bằng AI', action: 'Xem hướng dẫn lấy khóa' },
     { id: 'class', done: hasClass, text: 'Tạo lớp học đầu tiên để lấy mã tham gia cho học sinh', action: 'Tạo lớp' },
     { id: 'exam', done: hasExam, text: 'Tạo hoặc import đề thi đầu tiên', action: 'Tạo đề' },
   ];
@@ -308,9 +334,11 @@ function openPlansDialog() {
         <div style="border:1px solid #cbd5e1; border-radius:10px; padding:1rem;">
           <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Miễn phí</h3>
           <ul style="margin:0; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">
-            <li>Tối đa 3 đề thi</li>
+            <li>Tối đa ${FREE_EXAM_LIMIT} đề thi</li>
             <li>Dùng thử đầy đủ 7 ngày đầu tiên</li>
             <li>Sửa các đề đã có không bị giới hạn</li>
+            <li>Ngân hàng câu hỏi cá nhân để dùng lại giữa các đề</li>
+            ${SHARED_AI_ENABLED ? '<li>AI dùng chung (30 lượt/tháng), hoặc dùng khóa Gemini riêng</li>' : ''}
           </ul>
         </div>
         <div style="border:2px solid #2563eb; border-radius:10px; padding:1rem;">
@@ -727,7 +755,7 @@ async function openAssignDialog(exam) {
 
 function renderEditorTab(tabContainer, rootContainer, admin) {
   const draft = adminState.editingExam;
-  const hasApiKey = Boolean(localStorage.getItem(GEMINI_KEY_STORAGE));
+  const hasApiKey = Boolean(currentAiKey());
 
   tabContainer.innerHTML = `
     <div class="stack">
@@ -781,7 +809,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
             </p>
           </div>
           <span style="font-size:0.8rem; padding:0.25rem 0.6rem; border-radius:6px; background:${hasApiKey ? '#dbeafe' : '#fef3c7'}; color:${hasApiKey ? '#1e40af' : '#92400e'}; font-weight:600;">
-            Chế độ PDF: ${hasApiKey ? '✨ AI Vision + Auto-Crop (Độ chính xác cao)' : '⚡ Local Spatial Masking (Chưa nhập API Key)'}
+            Chế độ PDF: ${hasApiKey ? (localStorage.getItem(GEMINI_KEY_STORAGE) ? '✨ AI Vision + Auto-Crop (khóa riêng)' : '✨ AI Vision + Auto-Crop (AI dùng chung)') : '⚡ Local Spatial Masking (Chưa nhập API Key)'}
           </span>
         </div>
 
@@ -843,6 +871,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
               : ''
           }
           <button type="button" class="btn btn-outline" id="btn-add-question">+ Thêm câu hỏi thủ công</button>
+          <button type="button" class="btn btn-outline" id="btn-open-bank">📚 Ngân hàng câu hỏi</button>
           ${
             draft.questions.length
               ? `<button type="button" class="btn btn-outline" id="btn-clear-questions" style="color:#dc2626;">Xóa hết câu hỏi</button>`
@@ -910,7 +939,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
 
     try {
       updateProgressBar(`Bắt đầu đọc file "${file.name}"...`, 3);
-      const apiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+      const apiKey = currentAiKey();
       const result = await parseQuizFile(file, {
         geminiApiKey: apiKey,
         fastMode: tabContainer.querySelector('#import-fast-mode')?.checked ?? true,
@@ -1022,6 +1051,14 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     renderEditorTab(tabContainer, rootContainer, admin);
   });
 
+  tabContainer.querySelector('#btn-open-bank').addEventListener('click', () => {
+    openQuestionBankDialog((picked) => {
+      syncHeaderFields();
+      draft.questions.push(bankQuestionForDraft(picked));
+      renderEditorTab(tabContainer, rootContainer, admin);
+    });
+  });
+
   const clearBtn = tabContainer.querySelector('#btn-clear-questions');
   if (clearBtn) {
     clearBtn.addEventListener('click', () => {
@@ -1116,7 +1153,7 @@ function renderCardCheck(item) {
 function renderAiButton(summary) {
   const flagged = summary.warn + summary.error;
   if (!flagged) return '';
-  const hasKey = Boolean(localStorage.getItem(GEMINI_KEY_STORAGE));
+  const hasKey = Boolean(currentAiKey());
   const hasPages = adminState.pdfPages.length > 0;
   const canRun = hasKey && hasPages;
   const reason = !hasKey
@@ -1165,7 +1202,7 @@ async function runAiCheckFlagged(draft, listEl, rootContainer, tabContainer, adm
       };
     });
   if (!flagged.length) return;
-  const apiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  const apiKey = currentAiKey();
   const statusEl = tabContainer.querySelector('#import-check-ai-status');
   try {
     const suggestions = await verifyFlaggedQuestionsWithAI(
@@ -1297,6 +1334,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                 🖼️ Tải ảnh
                 <input type="file" class="q-image-upload" accept="image/*" style="display:none;">
               </label>
+              <button type="button" class="btn btn-outline btn-save-bank" style="font-size:0.82rem;">💾 Lưu vào ngân hàng</button>
               <button type="button" class="btn btn-outline btn-remove-q" style="color:#dc2626; font-size:0.82rem;">Xóa câu</button>
             </div>
           </div>
@@ -1604,6 +1642,19 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
       });
     }
 
+    cardEl.querySelector('.btn-save-bank').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await addBankQuestion(bankQuestionForDraft(q));
+        showToast(`Đã lưu Câu ${idx + 1} vào ngân hàng.`, 'success');
+      } catch (err) {
+        showToast(friendlyError(err), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     cardEl.querySelector('.btn-remove-q').addEventListener('click', () => {
       draft.questions.splice(idx, 1);
       renderEditorTab(tabContainer, rootContainer, admin);
@@ -1814,7 +1865,10 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
             ${exams.map((ex) => `<option value="${escapeHtml(ex.id)}" ${ex.id === examId ? 'selected' : ''}>${escapeHtml(ex.title)}</option>`).join('')}
           </select>
         </div>
-        <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
+        <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline" id="btn-export-xlsx">📊 Xuất Excel (.xlsx)</button>
+          <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
+        </div>
       </div>
       <div id="stats-box" class="card muted">Đang tính thống kê...</div>
       <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
@@ -1828,10 +1882,12 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
 
   const typeLabel = { multiple_choice: 'Trắc nghiệm', true_false: 'Đúng/Sai', short_answer: 'Điền đáp số', essay: 'Tự luận' };
   let attemptsCache = [];
+  let statsCache = null;
 
   try {
     const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
     attemptsCache = attempts;
+    statsCache = stats;
 
     const statsBox = tabContainer.querySelector('#stats-box');
     statsBox.className = 'card stack';
@@ -1900,6 +1956,22 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       return;
     }
     downloadCsv(attemptsCache, examId);
+  });
+
+  tabContainer.querySelector('#btn-export-xlsx').addEventListener('click', async (e) => {
+    if (!attemptsCache.length) {
+      showToast('Chưa có bài nộp để xuất.', 'info');
+      return;
+    }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await downloadXlsx(attemptsCache, statsCache, examId);
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+    } finally {
+      btn.disabled = false;
+    }
   });
 }
 
@@ -1991,6 +2063,121 @@ function renderAttemptDetail(box, detail, attemptId, listEl) {
   });
 }
 
+const QUESTION_TYPE_LABEL = { multiple_choice: 'Trắc nghiệm', true_false: 'Đúng/Sai', short_answer: 'Điền đáp số', essay: 'Tự luận' };
+
+// Excel: sheet "Điểm" theo từng bài nộp, sheet "Theo câu" theo tỉ lệ đúng từng câu
+async function downloadXlsx(attempts, stats, examId) {
+  const header = ['Họ tên', 'Lớp', 'Thông tin', 'Lượt', 'Bắt đầu', 'Nộp lúc', 'Điểm', 'Điểm tối đa', 'Số lần rời tab'];
+  const rows = attempts.map((a) => [
+    a.student_name || '',
+    a.exam_assignments?.classes?.name || '',
+    a.student_info || '',
+    a.attempt_no,
+    a.started_at || '',
+    a.submitted_at || '',
+    a.score ?? '',
+    a.max_score ?? '',
+    a.tab_switches,
+  ]);
+  const sheets = [{ name: 'Điểm', rows: [header, ...rows] }];
+  if (stats?.questions?.length) {
+    sheets.push({
+      name: 'Theo câu',
+      rows: [
+        ['Câu', 'Loại', 'Điểm', 'Số bài làm', 'Tỉ lệ đúng (%)'],
+        ...stats.questions.map((q) => [
+          q.position,
+          QUESTION_TYPE_LABEL[q.type] || q.type,
+          q.points,
+          q.answered,
+          q.type === 'essay' || q.correct_rate == null ? '' : Math.round(q.correct_rate * 1000) / 10,
+        ]),
+      ],
+    });
+  }
+  const blob = await buildXlsx(sheets);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'diem-' + String(examId).slice(0, 8) + '.xlsx';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+// Câu lấy từ ngân hàng: bỏ id/số thứ tự/trang PDF để đề mới có thứ tự và id riêng
+function bankQuestionForDraft(q) {
+  const { id, number, sourcePage, vectorFigure, ...rest } = q || {};
+  return JSON.parse(JSON.stringify(rest));
+}
+
+function openQuestionBankDialog(onPick) {
+  const old = document.getElementById('bank-dialog');
+  if (old) old.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'bank-dialog';
+  dialog.className = 'modal';
+  dialog.style.cssText = 'max-width:760px; width:95%; border-radius:12px; border:1px solid #cbd5e1; padding:1.25rem;';
+  dialog.innerHTML = `
+    <div class="stack">
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <h2 style="margin:0; font-size:1.15rem;">📚 Ngân hàng câu hỏi của bạn</h2>
+        <button type="button" class="btn btn-outline" id="bank-close">Đóng</button>
+      </div>
+      <input type="search" id="bank-search" placeholder="Tìm theo nội dung câu hỏi..." style="width:100%;">
+      <div id="bank-list" class="stack" style="max-height:60vh; overflow-y:auto;"><div class="muted">Đang tải...</div></div>
+    </div>`;
+  document.body.appendChild(dialog);
+  enableDialogBackdropClose(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#bank-close').addEventListener('click', () => dialog.close());
+  dialog.showModal();
+
+  const listEl = dialog.querySelector('#bank-list');
+  let items = [];
+  const textOf = (q) => String(q.text || q.questionText || '');
+  const render = () => {
+    const term = dialog.querySelector('#bank-search').value.trim().toLowerCase();
+    const shown = items.filter((it) => !term || textOf(it.question).toLowerCase().includes(term));
+    if (!shown.length) {
+      listEl.innerHTML = '<div class="muted">' + (items.length
+        ? 'Không có câu nào khớp.'
+        : 'Ngân hàng đang trống. Bấm "💾 Lưu vào ngân hàng" trên một câu hỏi để thêm vào đây.') + '</div>';
+      return;
+    }
+    listEl.innerHTML = shown.map((it) => `
+      <div class="card" style="padding:0.6rem 0.8rem;">
+        <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
+          <strong style="font-size:0.85rem;">${escapeHtml(QUESTION_TYPE_LABEL[it.question.type] || 'Trắc nghiệm')} · ${Number(it.question.points) || 1} điểm</strong>
+          <div class="row" style="gap:0.4rem;">
+            <button type="button" class="btn btn-primary" data-bank-pick="${escapeHtml(it.id)}" style="font-size:0.85rem;">Thêm vào đề</button>
+            <button type="button" class="btn btn-outline" data-bank-del="${escapeHtml(it.id)}" style="color:#dc2626; font-size:0.85rem;">Xóa</button>
+          </div>
+        </div>
+        <div class="muted" style="font-size:0.85rem; margin-top:0.3rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(textOf(it.question).slice(0, 160))}</div>
+      </div>`).join('');
+    listEl.querySelectorAll('[data-bank-pick]').forEach((btn) => btn.addEventListener('click', () => {
+      const picked = items.find((x) => x.id === btn.dataset.bankPick);
+      dialog.close();
+      if (picked) onPick(picked.question);
+    }));
+    listEl.querySelectorAll('[data-bank-del]').forEach((btn) => btn.addEventListener('click', async () => {
+      if (!confirm('Xóa câu này khỏi ngân hàng? Các đề đã thêm câu này trước đó không bị ảnh hưởng.')) return;
+      try {
+        await deleteBankQuestion(btn.dataset.bankDel);
+        items = items.filter((x) => x.id !== btn.dataset.bankDel);
+        render();
+      } catch (err) {
+        showToast(friendlyError(err), 'error');
+      }
+    }));
+  };
+  dialog.querySelector('#bank-search').addEventListener('input', render);
+  listBankQuestions()
+    .then((rows) => { items = rows; render(); })
+    .catch((err) => { listEl.innerHTML = '<div style="color:#dc2626;">' + escapeHtml(friendlyError(err)) + '</div>'; });
+}
 function downloadCsv(attempts, examId) {
   const header = ['Họ tên', 'Lớp', 'Thông tin', 'Lượt', 'Bắt đầu', 'Nộp lúc', 'Điểm', 'Điểm tối đa', 'Số lần rời tab'];
   const rows = attempts.map((a) => [

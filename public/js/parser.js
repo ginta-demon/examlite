@@ -171,7 +171,19 @@ function safeParseJsonArray(rawText) {
  * Tự động truy vấn danh sách model thực tế mà API Key của người dùng được phép gọi generateContent,
  * giúp không bao giờ bị lỗi 404 khi Google nâng cấp hoặc đóng model cũ.
  */
+// AI dùng chung: không đưa khóa vào trình duyệt. Yêu cầu đi qua Edge Function (đăng ký bằng setSharedGeminiFetcher).
+export const SHARED_AI_KEY = '__shared__';
+let sharedGeminiFetcher = null;
+export function setSharedGeminiFetcher(fn) {
+  sharedGeminiFetcher = fn;
+}
+async function requestSharedGemini(modelId, body) {
+  if (!sharedGeminiFetcher) throw new Error('AI dùng chung chưa sẵn sàng. Hãy đăng nhập giáo viên rồi thử lại.');
+  return sharedGeminiFetcher(modelId, body);
+}
+
 async function resolveGeminiVisionCandidates(apiKey) {
+  if (apiKey === SHARED_AI_KEY) return [...PREFERRED_VISION_MODELS];
   if (geminiModelCache.has(apiKey)) {
     return geminiModelCache.get(apiKey);
   }
@@ -280,14 +292,14 @@ async function callGeminiVisionWithFallback(apiKey, candidateModels, parts, resp
         };
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig
-        })
-      });
+      const requestBody = { contents: [{ role: 'user', parts }], generationConfig };
+      const res = apiKey === SHARED_AI_KEY
+        ? await requestSharedGemini(modelId, requestBody)
+        : await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
+          });
 
       if (res.ok) {
         modelCooldownUntil.delete(modelId);
@@ -317,6 +329,10 @@ async function callGeminiVisionWithFallback(apiKey, candidateModels, parts, resp
       if (res.status === 429 || res.status === 503) {
         modelCooldownUntil.set(modelId, Date.now() + 25000);
         break;
+      }
+      if (apiKey === SHARED_AI_KEY && (res.status === 401 || res.status === 403)) {
+        // Thông báo của proxy đã là tiếng Việt (hết lượt, chưa đăng nhập...)
+        throw new Error(apiMsg);
       }
       if (res.status === 401 || res.status === 403) {
         throw new Error(`API Key bị từ chối (${apiMsg}). Hãy kiểm tra lại Gemini API Key.`);
@@ -556,6 +572,13 @@ const OMML_CHAR_TO_LATEX = {
   '\u2192': '\\to ', '\u21D2': '\\Rightarrow ', '\u21D4': '\\Leftrightarrow ', '\u22A5': '\\perp '
 };
 
+// Hình vẽ vector trong Word (shape, nhóm hình, biểu đồ) không có ảnh để trích xuất
+function hasDescendantNamed(node, names) {
+  if (!node) return false;
+  if (node.nodeType === 1 && names.includes(localTag(node))) return true;
+  return Array.from(node.childNodes || []).some((ch) => hasDescendantNamed(ch, names));
+}
+
 function localTag(node) {
   return node?.localName || (node?.nodeName ? node.nodeName.split(':').pop() : '');
 }
@@ -756,7 +779,12 @@ function readDocxParagraph(pNode) {
         if (cTag === 't') runTxt += ch.textContent || '';
         else if (cTag === 'tab') runTxt += ' ';
         else if (cTag === 'br') runTxt += '\n';
-        else if (cTag === 'drawing' || cTag === 'pict' || cTag === 'object') walk(ch);
+        else if (cTag === 'drawing' || cTag === 'pict' || cTag === 'object') {
+          if (!hasDescendantNamed(ch, ['blip', 'imagedata']) && hasDescendantNamed(ch, ['wsp', 'sp', 'grpSp', 'chart', 'shape', 'group'])) {
+            out += ' @@DOCX_VECTOR@@ ';
+          }
+          walk(ch);
+        }
       }
 
       if (runTxt) {
@@ -975,6 +1003,10 @@ export function parseStructuredExamLines(rawLines, imageTokenMap = new Map()) {
     const pullImages = (str) => {
       if (!str) return '';
       return str
+        .replace(/@@DOCX_VECTOR@@/g, () => {
+          currentQ.vectorFigure = true;
+          return '';
+        })
         .replace(/@@DOCX_IMG_[a-zA-Z0-9_]+@@/g, (tok) => {
           if (!currentQ.imageUrl && imageTokenMap.has(tok)) {
             currentQ.imageUrl = imageTokenMap.get(tok);
@@ -1035,7 +1067,8 @@ export function parseStructuredExamLines(rawLines, imageTokenMap = new Map()) {
       correctAnswer: currentQ.correctAnswer || (finalType === 'multiple_choice' ? 'A' : ''),
       explanation: cleanExp,
       imageUrl: currentQ.imageUrl || '',
-      sourcePage: currentQ.sourcePage || 1
+      sourcePage: currentQ.sourcePage || 1,
+      vectorFigure: Boolean(currentQ.vectorFigure)
     };
 
     // Không bỏ im lặng câu có đáp án nhưng đề bài không đọc được (thường gặp khi đề bài nằm trong text box)
