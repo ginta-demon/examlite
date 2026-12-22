@@ -42,7 +42,14 @@ async function handleRoute() {
   }
 }
 
+function initBackToTop() {
+  const btn = document.getElementById('btn-back-to-top');
+  if (!btn) return;
+  btn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+}
+
 function bootstrap() {
+  initBackToTop();
   const versionPill = document.getElementById('app-version-pill');
   if (versionPill) versionPill.textContent = 'v' + APP_VERSION;
 
