@@ -46,6 +46,7 @@ const ERROR_MESSAGES = {
   not_submitted: 'Bài làm chưa được nộp.',
   assignment_not_found: 'Không tìm thấy đề được giao.',
   exam_not_found: 'Không tìm thấy đề thi.',
+  exam_quota_reached: 'Bạn đã dùng hết 3 đề của gói miễn phí. Hãy xóa bớt đề cũ hoặc bấm "Gói & giá" để nâng cấp.',
   not_authenticated: 'Phiên đăng nhập đã hết hạn. Hãy tải lại trang.',
   title_required: 'Vui lòng nhập tên đề thi.',
   invalid_manual_scores: 'Điểm chấm không hợp lệ.',
@@ -222,6 +223,17 @@ const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions
 export async function listExams() {
   const rows = unwrap(await teacher().from('exams').select(EXAM_SELECT).order('updated_at', { ascending: false }));
   return rows.map(toDraftExam);
+}
+
+// Gói dùng thử / miễn phí của giáo viên đang đăng nhập (RPC my_plan).
+export async function getMyPlan() {
+  const p = unwrap(await teacher().rpc('my_plan'));
+  return {
+    inTrial: p.in_trial,
+    trialEndsAt: p.trial_ends_at,
+    examCount: p.exam_count,
+    examLimit: p.exam_limit,
+  };
 }
 
 // 'full': đáp án + lời giải + đúng/sai từng câu; 'marks': chỉ đúng/sai từng câu;

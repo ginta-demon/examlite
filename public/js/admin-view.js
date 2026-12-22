@@ -18,6 +18,7 @@ import {
   getAttemptDetail,
   gradeAttempt,
   getExamStats,
+  getMyPlan,
 } from './store.js';
 import {
   parseQuizContent,
@@ -42,6 +43,7 @@ import { verifyFlaggedQuestionsWithAI } from './parser.js';
 import { resultVisibilityOf, RESULT_VISIBILITY } from './store.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
+const ONBOARDING_DISMISSED_STORAGE = 'examlite_onboarding_dismissed_v1';
 
 let activeImportGuard = null;
 
@@ -246,13 +248,112 @@ function renderAdminLogin(container, mode = 'login') {
   });
 }
 
+// Thanh trạng thái gói: "Dùng thử còn N ngày" hoặc "Gói miễn phí: X/3 đề".
+function renderPlanBar(plan) {
+  if (!plan) return '';
+  let label;
+  if (plan.inTrial) {
+    const msLeft = new Date(plan.trialEndsAt).getTime() - Date.now();
+    const daysLeft = Math.max(1, Math.ceil(msLeft / 86400000));
+    label = `Dùng thử còn <strong>${daysLeft}</strong> ngày`;
+  } else {
+    label = `Gói miễn phí: <strong>${Number(plan.examCount)}/${Number(plan.examLimit)}</strong> đề`;
+  }
+  return `
+    <div id="plan-bar" class="row" style="gap:0.5rem; align-items:center; flex-wrap:wrap; margin-top:0.35rem; font-size:0.9rem;">
+      <span>${label}</span>
+      <button type="button" class="btn btn-outline" id="btn-plans" style="padding:0.15rem 0.6rem; font-size:0.85rem;">Gói &amp; giá</button>
+    </div>`;
+}
+
+// Thẻ "Bắt đầu nhanh": 3 bước, hoặc nút nhỏ "Hiện lại hướng dẫn" khi đã ẩn.
+function renderOnboardingCard({ hasKey, hasClass, hasExam, dismissed }) {
+  if (dismissed) {
+    return `<div><button type="button" class="btn btn-outline" id="btn-onboarding-show" style="padding:0.2rem 0.7rem; font-size:0.85rem;">Hiện lại hướng dẫn</button></div>`;
+  }
+  const steps = [
+    { id: 'key', done: hasKey, text: 'Nhập Gemini API Key để import đề từ PDF/ảnh bằng AI', action: 'Xem hướng dẫn lấy khóa' },
+    { id: 'class', done: hasClass, text: 'Tạo lớp học đầu tiên để lấy mã tham gia cho học sinh', action: 'Tạo lớp' },
+    { id: 'exam', done: hasExam, text: 'Tạo hoặc import đề thi đầu tiên', action: 'Tạo đề' },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  return `
+    <div class="card stack" id="onboarding-card" style="gap:0.6rem; border:1px solid #bfdbfe; background:#f8fafc;">
+      <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
+        <h2 style="margin:0; font-size:1.1rem;">🚀 Bắt đầu nhanh (${doneCount}/3)</h2>
+        <button type="button" class="btn btn-outline" id="btn-onboarding-dismiss" style="padding:0.2rem 0.7rem; font-size:0.85rem;">Ẩn hướng dẫn</button>
+      </div>
+      <ol style="list-style:none; margin:0; padding:0; display:grid; gap:0.4rem;">
+        ${steps.map((s, i) => `
+          <li class="row" data-onb-step="${s.id}" data-done="${s.done ? 1 : 0}" style="gap:0.6rem; align-items:center; flex-wrap:wrap;">
+            <span aria-hidden="true">${s.done ? '✅' : '⬜'}</span>
+            <span style="${s.done ? 'text-decoration:line-through; color:#64748b;' : ''}">Bước ${i + 1}: ${s.text}</span>
+            ${s.done ? '' : `<button type="button" class="btn btn-outline" data-onb-action="${s.id}" style="padding:0.15rem 0.6rem; font-size:0.85rem;">${s.action}</button>`}
+          </li>`).join('')}
+      </ol>
+    </div>`;
+}
+
+function openPlansDialog() {
+  const old = document.getElementById('plans-dialog');
+  if (old) old.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'plans-dialog';
+  dialog.className = 'modal';
+  dialog.style.cssText = 'max-width:620px; width:94%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;';
+  dialog.innerHTML = `
+    <div class="stack">
+      <h2 style="margin:0; font-size:1.2rem;">Gói &amp; giá</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:0.75rem;">
+        <div style="border:1px solid #cbd5e1; border-radius:10px; padding:1rem;">
+          <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Miễn phí</h3>
+          <ul style="margin:0; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">
+            <li>Tối đa 3 đề thi</li>
+            <li>Dùng thử đầy đủ 7 ngày đầu tiên</li>
+            <li>Sửa các đề đã có không bị giới hạn</li>
+          </ul>
+        </div>
+        <div style="border:2px solid #2563eb; border-radius:10px; padding:1rem;">
+          <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Nâng cấp</h3>
+          <ul style="margin:0 0 0.75rem; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">
+            <li>Không giới hạn số đề thi</li>
+            <li>Ưu tiên hỗ trợ import đề</li>
+            <li>Tính năng mới được dùng sớm</li>
+          </ul>
+          <button type="button" class="btn btn-primary" id="btn-plans-contact">Liên hệ</button>
+        </div>
+      </div>
+      <p class="muted" style="margin:0; font-size:0.85rem;">Chưa có thanh toán trực tuyến. Bấm Liên hệ để được hướng dẫn nâng cấp.</p>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-outline" id="btn-plans-close">Đóng</button>
+      </div>
+    </div>`;
+  document.body.appendChild(dialog);
+  enableDialogBackdropClose(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#btn-plans-close').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#btn-plans-contact').addEventListener('click', () => {
+    showToast('Hiện chưa có thanh toán trực tuyến. Vui lòng liên hệ quản trị viên hệ thống để nâng cấp.', 'info');
+  });
+  dialog.showModal();
+}
+
 async function renderAdminDashboard(container, admin) {
-  const [exams, classes] = await Promise.all([listExams(), listClasses()]);
+  const [exams, classes, plan] = await Promise.all([
+    listExams(),
+    listClasses(),
+    // Thiếu thông tin gói không được làm hỏng cả bảng điều khiển.
+    getMyPlan().catch((err) => {
+      console.warn('getMyPlan failed', err);
+      return null;
+    }),
+  ]);
 
   const savedApiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
 
   container.innerHTML = `
     <div class="stack">
+      <div id="onboarding-slot"></div>
       <div class="card row-between" style="flex-wrap:wrap; gap:1rem;">
         <div>
           <h1 style="margin:0; font-size:1.35rem;">Bảng điều khiển Giáo viên / Admin</h1>
@@ -260,6 +361,7 @@ async function renderAdminDashboard(container, admin) {
             Xin chào <strong>${escapeHtml(admin.email || 'Admin')}</strong> ·
             Backend: <strong>Supabase</strong> · <strong>${classes.length}</strong> lớp · <strong>${exams.length}</strong> đề
           </p>
+          ${renderPlanBar(plan)}
         </div>
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-ai-settings">
@@ -373,6 +475,46 @@ async function renderAdminDashboard(container, admin) {
 
   const aiDialog = container.querySelector('#ai-key-dialog');
   enableDialogBackdropClose(aiDialog);
+
+  const planBtn = container.querySelector('#btn-plans');
+  if (planBtn) planBtn.addEventListener('click', openPlansDialog);
+
+  // Thẻ hướng dẫn: ẩn/hiện chỉ vẽ lại riêng thẻ; lưu khóa AI vẽ lại cả bảng nên bước 1 tự cập nhật.
+  const onboardingSlot = container.querySelector('#onboarding-slot');
+  const paintOnboarding = () => {
+    onboardingSlot.innerHTML = renderOnboardingCard({
+      hasKey: Boolean(localStorage.getItem(GEMINI_KEY_STORAGE)),
+      hasClass: classes.length > 0,
+      hasExam: exams.length > 0,
+      dismissed: localStorage.getItem(ONBOARDING_DISMISSED_STORAGE) === '1',
+    });
+    const dismissBtn = onboardingSlot.querySelector('#btn-onboarding-dismiss');
+    if (dismissBtn) dismissBtn.addEventListener('click', () => {
+      localStorage.setItem(ONBOARDING_DISMISSED_STORAGE, '1');
+      paintOnboarding();
+    });
+    const showBtn = onboardingSlot.querySelector('#btn-onboarding-show');
+    if (showBtn) showBtn.addEventListener('click', () => {
+      localStorage.removeItem(ONBOARDING_DISMISSED_STORAGE);
+      paintOnboarding();
+    });
+    onboardingSlot.querySelectorAll('[data-onb-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.onbAction;
+        if (action === 'key') {
+          const guide = container.querySelector('.ai-key-guide');
+          if (guide) guide.open = true;
+          aiDialog.showModal();
+        } else if (action === 'class') {
+          container.querySelector('[data-tab="classes"]').click();
+        } else if (action === 'exam') {
+          container.querySelector('#btn-create-new-exam').click();
+        }
+      });
+    });
+  };
+  paintOnboarding();
+
   container.querySelector('#btn-ai-settings').addEventListener('click', () => aiDialog.showModal());
   container.querySelector('#btn-close-ai-dialog').addEventListener('click', () => aiDialog.close());
   container.querySelector('#btn-clear-ai-key').addEventListener('click', () => {
@@ -915,7 +1057,9 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       await renderAdminDashboard(rootContainer, admin);
     } catch (err) {
       console.error(err);
-      showToast(err.message || 'Lỗi khi lưu đề thi.', 'error');
+      showToast(friendlyError(err), 'error');
+      // Hết hạn mức đề: mở luôn hộp "Gói & giá" để giáo viên biết cách nâng cấp.
+      if (String(err?.message || '').includes('exam_quota_reached')) openPlansDialog();
       btn.disabled = false;
       btn.textContent = `💾 Lưu Đề Thi (${draft.questions.length} câu)`;
     }

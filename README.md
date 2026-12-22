@@ -12,7 +12,7 @@ Yêu cầu: Node.js 18+ và Docker Desktop.
 npm install
 npx supabase start        # lần đầu tải các image Docker (vài GB)
 npx supabase db reset     # áp dụng migration
-npm test                  # kiểm thử backend (43 kiểm tra)
+npm test                  # kiểm thử backend (63 kiểm tra, số hiện tại theo kết quả `npm test`)
 python3 -m http.server 8080 -d public
 ```
 
@@ -23,7 +23,7 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 
 ## 2. Triển khai
 
-1. Tạo dự án trên [Supabase](https://supabase.com) (gói Free). Chạy file `supabase/migrations/20260101000000_init.sql` trong **SQL Editor**, hoặc dùng CLI: `npx supabase link --project-ref <ref>` rồi `npx supabase db push`.
+1. Tạo dự án trên [Supabase](https://supabase.com) (gói Free). Chạy **lần lượt tất cả các file** trong `supabase/migrations/` theo thứ tự tên file (không chỉ `20260101000000_init.sql`) trong **SQL Editor**, hoặc dùng CLI: `npx supabase link --project-ref <ref>` rồi `npx supabase db push`.
 2. **Authentication → Providers**: bật **Anonymous sign-ins** (học sinh dùng phiên ẩn danh).
 3. **Authentication → Email**: giáo viên đăng ký bằng email. Nếu bật xác nhận email, giáo viên phải mở email trước khi đăng nhập. Email mặc định của Supabase bị giới hạn số lượng mỗi giờ; có thể cấu hình SMTP (ví dụ Resend, gói miễn phí) khi cần.
 4. Sửa `public/js/config.js` bằng **Project URL** và **anon (publishable) key** của dự án. Không đưa service_role key vào frontend.
@@ -50,7 +50,14 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - Dữ liệu cũ trên Firebase không được chuyển sang. Đề cần nhập lại bằng chức năng import.
 - Khóa Gemini (nhập đề bằng AI) vẫn lưu trong trình duyệt của giáo viên.
 
-## 5. Cấu trúc thư mục
+## 5. Gói và giới hạn
+
+- Mỗi giáo viên được dùng thử đầy đủ 7 ngày. Với giáo viên đã có sẵn, 7 ngày bắt đầu tính từ lúc chạy migration `20260104000000_trial_quota.sql`; với giáo viên mới, từ lúc đăng ký.
+- Sau 7 ngày, tài khoản chuyển sang gói miễn phí với tối đa 3 đề. Giới hạn này chỉ áp dụng khi tạo đề mới; sửa đề đã có không bị chặn, và xóa một đề sẽ trả lại một lượt tạo.
+- Việc kiểm tra số đề chạy trên server bằng trigger BEFORE INSERT trên bảng `exams` (không phải bên trong `save_exam`), mã lỗi `exam_quota_reached`.
+- Thanh toán chưa được triển khai. Hộp "Gói & giá" chỉ có nút "Liên hệ", chưa có giá.
+
+## 6. Cấu trúc thư mục
 
 ```
 public/                 frontend tĩnh (index.html, privacy.html, css, js)
