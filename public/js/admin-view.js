@@ -39,6 +39,7 @@ import {
 } from './ui-helpers.js';
 import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI } from './parser.js';
+import { resultVisibilityOf, RESULT_VISIBILITY } from './store.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
 
@@ -412,7 +413,7 @@ function createEmptyExamDraft() {
     durationMinutes: 60,
     published: true,
     shuffleQuestions: false,
-    showSolutionAfterSubmit: true,
+    resultVisibility: 'full',
     questions: []
   };
 }
@@ -614,10 +615,11 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
             </select>
           </div>
           <div class="field">
-            <label for="exam-show-solutions">Hiển thị đáp án sau nộp bài</label>
+            <label for="exam-show-solutions">Học sinh thấy gì sau khi nộp bài</label>
             <select id="exam-show-solutions">
-              <option value="true" ${draft.showSolutionAfterSubmit !== false ? 'selected' : ''}>Hiện ngay sau khi nộp bài</option>
-              <option value="false" ${draft.showSolutionAfterSubmit === false ? 'selected' : ''}>Chỉ Admin được phép xem</option>
+              <option value="full" ${resultVisibilityOf(draft) === 'full' ? 'selected' : ''}>Đáp án + lời giải + đúng/sai từng câu</option>
+              <option value="marks" ${resultVisibilityOf(draft) === 'marks' ? 'selected' : ''}>Chỉ đúng/sai từng câu (ẩn đáp án, lời giải)</option>
+              <option value="score" ${resultVisibilityOf(draft) === 'score' ? 'selected' : ''}>Chỉ tổng điểm (ẩn cả đúng/sai từng câu)</option>
             </select>
           </div>
         </div>
@@ -724,7 +726,8 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     draft.title = tabContainer.querySelector('#exam-title').value.trim();
     draft.durationMinutes = Math.max(1, Number(tabContainer.querySelector('#exam-duration').value) || 60);
     draft.published = tabContainer.querySelector('#exam-status').value === 'true';
-    draft.showSolutionAfterSubmit = tabContainer.querySelector('#exam-show-solutions')?.value !== 'false';
+    const visValue = tabContainer.querySelector('#exam-show-solutions')?.value;
+    draft.resultVisibility = RESULT_VISIBILITY.includes(visValue) ? visValue : 'full';
     draft.description = tabContainer.querySelector('#exam-desc').value.trim();
   };
 

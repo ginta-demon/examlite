@@ -208,17 +208,28 @@ function toDraftExam(row) {
     published: row.is_published,
     shuffleQuestions: row.shuffle_questions,
     showSolutionAfterSubmit: row.show_solutions_after_submit,
+    showItemResults: row.show_item_results !== false,
+    resultVisibility: resultVisibilityOf({ showSolutionAfterSubmit: row.show_solutions_after_submit, showItemResults: row.show_item_results }),
     createdAt: Date.parse(row.created_at) || 0,
     updatedAt: Date.parse(row.updated_at) || 0,
     questions,
   };
 }
 
-const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions, show_solutions_after_submit, is_published, created_at, updated_at, questions(id, type, points, position, body, question_keys(answer, explanation, explanation_image))';
+const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions, show_solutions_after_submit, show_item_results, is_published, created_at, updated_at, questions(id, type, points, position, body, question_keys(answer, explanation, explanation_image))';
 
 export async function listExams() {
   const rows = unwrap(await teacher().from('exams').select(EXAM_SELECT).order('updated_at', { ascending: false }));
   return rows.map(toDraftExam);
+}
+
+// 'full': đáp án + lời giải + đúng/sai từng câu; 'marks': chỉ đúng/sai từng câu;
+// 'score': chỉ hiện tổng điểm. Đề cũ (chưa có show_item_results) suy ra từ show_solutions_after_submit.
+export const RESULT_VISIBILITY = ['full', 'marks', 'score'];
+export function resultVisibilityOf(draft) {
+  if (RESULT_VISIBILITY.includes(draft.resultVisibility)) return draft.resultVisibility;
+  if (draft.showItemResults === false) return 'score';
+  return draft.showSolutionAfterSubmit === false ? 'marks' : 'full';
 }
 
 export async function getExamDraft(examId) {
@@ -233,7 +244,8 @@ export async function saveExam(draft) {
     description: draft.description || '',
     durationMinutes: Number(draft.durationMinutes) || 60,
     shuffleQuestions: Boolean(draft.shuffleQuestions),
-    showSolutionAfterSubmit: draft.showSolutionAfterSubmit !== false,
+    showSolutionAfterSubmit: resultVisibilityOf(draft) === 'full',
+    showItemResults: resultVisibilityOf(draft) !== 'score',
     isPublished: draft.published !== false,
     questions: (draft.questions || []).map(fromDraftQuestion),
   };

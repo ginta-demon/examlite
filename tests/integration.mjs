@@ -177,6 +177,24 @@ async function main() {
   check('sửa đáp án -> chấm lại bài đã nộp (3.5 = 4.5 - 1)', afterEdit.score === 3.5, String(afterEdit.score));
   must(await tA.rpc('save_exam', { p_exam: buildExam(ids, 'B') }), 'save_exam revert');
 
+  // Chế độ hiển thị kết quả sau nộp bài
+  const setVisibility = (showSolutions, showItems) => tA.rpc('save_exam', { p_exam: { ...buildExam(ids, 'B'), showSolutionAfterSubmit: showSolutions, showItemResults: showItems } });
+  must(await setVisibility(false, true), 'visibility marks');
+  const marks = must(await s1.rpc('get_result', { p_attempt_id: st1.attempt_id }), 'get_result marks');
+  check('chế độ chỉ đúng/sai: thấy từng câu nhưng không có đáp án hay lời giải',
+    marks.items.length === 4 && marks.items.every((i) => i.answer_key === undefined && i.explanation === undefined) && !JSON.stringify(marks).includes('XYZ'));
+  must(await setVisibility(false, false), 'visibility score');
+  const scoreOnly = must(await s1.rpc('get_result', { p_attempt_id: st1.attempt_id }), 'get_result score');
+  check('chế độ chỉ điểm: không có chi tiết từng câu, vẫn có tổng điểm',
+    scoreOnly.items.length === 0 && scoreOnly.score === 4.5 && !JSON.stringify(scoreOnly).includes('XYZ'), JSON.stringify({ n: scoreOnly.items?.length, s: scoreOnly.score }));
+  const scoreSubmit = must(await s1.rpc('submit_attempt', { p_attempt_id: st1.attempt_id }), 'submit score');
+  check('chế độ chỉ điểm: nộp lại cũng không trả chi tiết', scoreSubmit.items.length === 0 && scoreSubmit.score === 4.5);
+  const teacherDetail = must(await tA.rpc('get_attempt_detail', { p_attempt_id: st1.attempt_id }), 'detail score mode');
+  check('chế độ chỉ điểm: giáo viên vẫn thấy đủ chi tiết', teacherDetail.items.length === 4 && teacherDetail.items[0].answer_key !== undefined);
+  must(await setVisibility(true, true), 'visibility restore');
+  const restored = must(await s1.rpc('get_result', { p_attempt_id: st1.attempt_id }), 'get_result restored');
+  check('khôi phục chế độ đầy đủ: học sinh thấy lại đáp án', restored.items.length === 4 && restored.items.every((i) => i.answer_key !== undefined));
+
   // ---------- Giáo viên B: không được đụng vào dữ liệu của A ----------
   const tB = mk();
   must(await tB.auth.signUp({ email: 'tb' + stamp + '@example.test', password: PW }), 'signup B');

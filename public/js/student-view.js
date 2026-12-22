@@ -599,7 +599,7 @@ function renderResultView(container, result) {
       '</div>' +
       '<div><button type="button" class="btn btn-primary" id="btn-back-exam-list">← Quay về danh sách đề</button></div>' +
     '</div>' +
-    (items.length ? '<div class="stack">' + items.map((item, idx) => renderResultItem(item, idx, showSolutions)).join('') + '</div>' : '') +
+    (items.length ? '<div class="stack">' + items.map((item, idx) => renderResultItem(item, idx, showSolutions)).join('') + '</div>' : '<div class="card muted" style="text-align:center;">Giáo viên chỉ công bố tổng điểm cho đề này.</div>') +
   '</div>';
 
   renderMath(container);
