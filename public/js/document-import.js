@@ -1,4 +1,5 @@
-const PDFJS_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
+// pdf.js 4.10.38 (ESM), tự host trong public/vendor
+const PDFJS_BASE = new URL('../vendor/pdfjs-4.10.38/build/', import.meta.url).href;
 
 import { compressImageToWebp, escapeHtml } from './ui-helpers.js';
 
@@ -694,8 +695,8 @@ async function extractPdfText(file) {
 }
 
 export async function extractPdfData(file, onProgress = () => {}) {
-  const pdfjs = await import(`${PDFJS_CDN}/build/pdf.mjs`);
-  pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN}/build/pdf.worker.mjs`;
+  const pdfjs = await import(`${PDFJS_BASE}pdf.mjs`);
+  pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}pdf.worker.mjs`;
 
   const data = new Uint8Array(await file.arrayBuffer());
   const pdf = await pdfjs.getDocument({ data }).promise;

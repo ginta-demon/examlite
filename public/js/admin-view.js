@@ -1,15 +1,23 @@
 import {
-  isCloudMode,
-  getCurrentAdmin,
-  signInAdmin,
-  signOutAdmin,
-  listAllExams,
+  getTeacher as getCurrentAdmin,
+  signInTeacher,
+  signUpTeacher,
+  signOutTeacher as signOutAdmin,
+  friendlyError,
+  listExams,
   saveExam,
   deleteExam,
-  listSubmissions,
-  updateSubmissionGrade,
-  deleteSubmission,
-  getUsageStats
+  listClasses,
+  createClass,
+  deleteClass,
+  listRoster,
+  listAssignments,
+  assignExam,
+  unassignExam,
+  listAttempts,
+  getAttemptDetail,
+  gradeAttempt,
+  getExamStats,
 } from './store.js';
 import {
   parseQuizContent,
@@ -18,7 +26,6 @@ import {
   cropCanvasRegion,
   sanitizeImageUrl
 } from './parser.js';
-import { gradeQuestion } from './student-view.js';
 import {
   escapeHtml,
   formatRichQuestionHtml,
@@ -30,8 +37,11 @@ import {
   initFormValidation,
   enableDialogBackdropClose
 } from './ui-helpers.js';
+import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
+import { verifyFlaggedQuestionsWithAI } from './parser.js';
+import { resultVisibilityOf, RESULT_VISIBILITY } from './store.js';
 
-const GEMINI_KEY_STORAGE = 'huyquiz_gemini_api_key_v1';
+const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
 
 let activeImportGuard = null;
 
@@ -58,7 +68,7 @@ function addImportLeaveWarning(container, fileName) {
   };
   const onVisibility = () => {
     if (document.hidden) {
-      document.title = `⏳ ${fileName || 'Đang import đề thi'} - HuyQuiz`;
+      document.title = `⏳ ${fileName || 'Đang import đề thi'} - ExamLite`;
     } else {
       document.title = originalTitle;
       if (typeof showToast === 'function') {
@@ -139,6 +149,9 @@ let adminState = {
   activeTab: 'exams',
   editingExam: null,
   pdfPages: [],
+  expectedCount: null,
+  checkOnlyIssues: false,
+  aiSuggestions: new Map(),
   submissionFilterExamId: 'all'
 };
 
@@ -152,93 +165,89 @@ export async function renderAdminPortal(container) {
   await renderAdminDashboard(container, admin);
 }
 
-function renderAdminLogin(container) {
-  const cloud = isCloudMode();
+function renderAdminLogin(container, mode = 'login') {
+  const isSignup = mode === 'signup';
   container.innerHTML = `
     <div class="card stack" style="max-width:460px; margin-inline:auto;">
       <div>
-        <h1>Đăng nhập Quản trị (Admin)</h1>
+        <h1>${isSignup ? 'Đăng ký tài khoản Giáo viên' : 'Đăng nhập Giáo viên'}</h1>
         <p class="muted" style="margin-top:0.25rem;">
-          ${
-            cloud
-              ? 'Đăng nhập bằng tài khoản Admin đã cấu hình trên Firebase Authentication.'
-              : 'Đang chạy Chế độ Demo cục bộ. Dùng tài khoản mẫu bên dưới để quản trị đề thi.'
-          }
+          ${isSignup
+            ? 'Mỗi giáo viên có lớp học, đề thi và bài nộp riêng.'
+            : 'Đăng nhập để quản lý lớp học, đề thi và bài nộp.'}
         </p>
       </div>
 
-      ${
-        !cloud
-          ? `<div class="alert alert-info">
-              <strong>Tài khoản Demo:</strong> <code>admin@demo.local</code> / Mật khẩu: <code>admin123</code>
-            </div>`
-          : ''
-      }
-
       <form id="admin-login-form" class="stack" novalidate>
+        ${isSignup ? `
+        <div class="field">
+          <label for="admin-name">Họ và tên giáo viên</label>
+          <input type="text" id="admin-name" maxlength="120" autocomplete="name">
+        </div>` : ''}
         <div class="field">
           <label for="admin-email">Email</label>
-          <input
-            type="email"
-            id="admin-email"
-            name="email"
-            autocomplete="username"
-            required
-            value="${cloud ? '' : 'admin@demo.local'}"
-            data-error="admin-email-error"
-          >
+          <input type="email" id="admin-email" name="email" autocomplete="username" required data-error="admin-email-error">
           <div id="admin-email-error" class="error-msg">Vui lòng nhập địa chỉ email hợp lệ.</div>
         </div>
-
         <div class="field">
           <label for="admin-password">Mật khẩu</label>
-          <input
-            type="password"
-            id="admin-password"
-            name="password"
-            autocomplete="current-password"
-            required
-            minlength="6"
-            value="${cloud ? '' : 'admin123'}"
-            data-error="admin-pass-error"
-          >
+          <input type="password" id="admin-password" name="password"
+            autocomplete="${isSignup ? 'new-password' : 'current-password'}" required minlength="6" data-error="admin-pass-error">
           <div id="admin-pass-error" class="error-msg">Mật khẩu tối thiểu 6 ký tự.</div>
         </div>
-
-        <button type="submit" class="btn btn-primary" id="btn-admin-login">Đăng nhập</button>
+        <button type="submit" class="btn btn-primary" id="btn-admin-login">
+          ${isSignup ? 'Tạo tài khoản' : 'Đăng nhập'}
+        </button>
       </form>
+
+      <p class="muted" style="font-size:0.9rem; text-align:center; margin:0;">
+        ${isSignup
+          ? 'Đã có tài khoản? <a href="#" id="link-switch-mode">Đăng nhập</a>'
+          : 'Chưa có tài khoản? <a href="#" id="link-switch-mode">Đăng ký giáo viên</a>'}
+      </p>
     </div>
   `;
 
   const form = container.querySelector('#admin-login-form');
   initFormValidation(form);
 
+  container.querySelector('#link-switch-mode').addEventListener('click', (e) => {
+    e.preventDefault();
+    renderAdminLogin(container, isSignup ? 'login' : 'signup');
+  });
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form.checkValidity()) return;
     const btn = form.querySelector('#btn-admin-login');
     btn.disabled = true;
-    btn.textContent = 'Đang xác thực...';
+    btn.textContent = 'Đang xử lý...';
+    const email = form.email.value.trim();
+    const pass = form.password.value;
     try {
-      const email = form.email.value.trim();
-      const pass = form.password.value;
-      await signInAdmin(email, pass);
+      if (isSignup) {
+        const name = form.querySelector('#admin-name').value.trim();
+        const res = await signUpTeacher(email, pass, name);
+        if (res.needsConfirmation) {
+          showToast('Đã tạo tài khoản. Hãy mở email để xác nhận rồi đăng nhập.', 'info');
+          renderAdminLogin(container, 'login');
+          return;
+        }
+      } else {
+        await signInTeacher(email, pass);
+      }
       showToast('Đăng nhập thành công!', 'success');
       await renderAdminPortal(container);
     } catch (err) {
-      showToast(err.message || 'Đăng nhập thất bại.', 'error');
+      showToast(friendlyError(err), 'error');
       btn.disabled = false;
-      btn.textContent = 'Đăng nhập';
+      btn.textContent = isSignup ? 'Tạo tài khoản' : 'Đăng nhập';
     }
   });
 }
 
 async function renderAdminDashboard(container, admin) {
-  const [exams, submissions, usage] = await Promise.all([
-    listAllExams(),
-    listSubmissions(),
-    getUsageStats()
-  ]);
+  const [exams, classes] = await Promise.all([listExams(), listClasses()]);
 
   const savedApiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
 
@@ -249,8 +258,7 @@ async function renderAdminDashboard(container, admin) {
           <h1 style="margin:0; font-size:1.35rem;">Bảng điều khiển Giáo viên / Admin</h1>
           <p class="muted" style="margin:0.25rem 0 0; font-size:0.9rem;">
             Xin chào <strong>${escapeHtml(admin.email || 'Admin')}</strong> ·
-            Chế độ: <strong>${isCloudMode() ? 'Firebase Cloud' : 'Local Storage'}</strong> ·
-            Dung lượng cục bộ: <strong>${usage.formattedSize || '0 KB'}</strong>
+            Backend: <strong>Supabase</strong> · <strong>${classes.length}</strong> lớp · <strong>${exams.length}</strong> đề
           </p>
         </div>
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
@@ -271,8 +279,11 @@ async function renderAdminDashboard(container, admin) {
         <button type="button" class="btn ${adminState.activeTab === 'editor' ? 'btn-primary' : 'btn-outline'}" data-tab="editor">
           ✏️ Soạn thảo & Bàn duyệt Import
         </button>
+        <button type="button" class="btn ${adminState.activeTab === 'classes' ? 'btn-primary' : 'btn-outline'}" data-tab="classes">
+          🏫 Lớp học (${classes.length})
+        </button>
         <button type="button" class="btn ${adminState.activeTab === 'submissions' ? 'btn-primary' : 'btn-outline'}" data-tab="submissions">
-          📝 Bài nộp & Chấm tự luận (${submissions.length})
+          📝 Bài nộp & Chấm tự luận 
         </button>
       </div>
 
@@ -285,6 +296,18 @@ async function renderAdminDashboard(container, admin) {
         <p class="muted" style="font-size:0.9rem; line-height:1.5;">
           Khi nhập Gemini API Key, hệ thống dùng AI Vision đọc chuẩn 99% công thức LaTeX, tách riêng Lời giải và <strong>tự động khoanh vùng cắt đồ thị TikZ / bảng biến thiên</strong> sang ảnh WebP sắc nét. Nếu để trống, hệ thống dùng bộ đọc PDF cục bộ (Spatial Masking).
         </p>
+        <details class="ai-key-guide" style="font-size:0.88rem; line-height:1.5; border:1px solid #dbeafe; border-radius:8px; padding:0.6rem 0.8rem; background:#f8fafc;">
+          <summary style="cursor:pointer; font-weight:700; color:#1d4ed8;">Hướng dẫn lấy Gemini API Key (miễn phí)</summary>
+          <ol style="margin:0.5rem 0 0 1.2rem; padding:0; display:grid; gap:0.3rem;">
+            <li>Mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio - trang API Keys</a> và đăng nhập bằng tài khoản Google.</li>
+            <li>Nhấn <strong>Create API key</strong>. Chọn một dự án Google Cloud có sẵn, hoặc để hệ thống tạo dự án mới.</li>
+            <li>Sao chép khóa (thường bắt đầu bằng <code>AIza</code>), dán vào ô bên dưới rồi nhấn <strong>Lưu cấu hình</strong>.</li>
+            <li>Khóa mới mặc định ở gói Free, không cần bật thanh toán cho các model miễn phí. Giới hạn số lượt gọi mỗi phút và mỗi ngày có thể thay đổi; xem trên trang API Keys.</li>
+            <li>Một số model chỉ dùng được ở gói trả phí. Nếu nhập đề báo lỗi không truy cập được model, kiểm tra lại trạng thái gói của khóa trên trang API Keys.</li>
+            <li>Khóa sai hoặc có khoảng trắng thừa sẽ bị từ chối. Hãy dán lại khóa, không sửa tay.</li>
+          </ol>
+          <p style="margin:0.5rem 0 0; color:#92400e;"><strong>Lưu ý:</strong> với gói Free, Google có thể dùng nội dung gửi đi để cải thiện sản phẩm. Chỉ tải lên đề thi, không tải lên thông tin cá nhân của học sinh. Khóa chỉ lưu trên trình duyệt này; không chia sẻ khóa cho người khác.</p>
+        </details>
         <div class="field">
           <label for="gemini-api-key-input">Gemini API Key (Chỉ lưu cục bộ trên trình duyệt của bạn)</label>
           <input type="password" id="gemini-api-key-input" placeholder="AIzaSy..." value="${escapeHtml(savedApiKey)}">
@@ -336,6 +359,8 @@ async function renderAdminDashboard(container, admin) {
   container.querySelector('#btn-create-new-exam').addEventListener('click', () => {
     adminState.editingExam = createEmptyExamDraft();
     adminState.pdfPages = [];
+    adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
     adminState.activeTab = 'editor';
     renderAdminDashboard(container, admin);
   });
@@ -373,8 +398,10 @@ async function renderAdminDashboard(container, admin) {
   } else if (adminState.activeTab === 'editor') {
     if (!adminState.editingExam) adminState.editingExam = createEmptyExamDraft();
     renderEditorTab(tabContainer, container, admin);
+  } else if (adminState.activeTab === 'classes') {
+    renderClassesTab(tabContainer, classes, container, admin);
   } else {
-    renderSubmissionsTab(tabContainer, exams, submissions, container, admin);
+    renderSubmissionsTab(tabContainer, exams, container, admin);
   }
 }
 
@@ -386,7 +413,7 @@ function createEmptyExamDraft() {
     durationMinutes: 60,
     published: true,
     shuffleQuestions: false,
-    showSolutionAfterSubmit: true,
+    resultVisibility: 'full',
     questions: []
   };
 }
@@ -412,7 +439,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
               <div class="row" style="gap:0.5rem; align-items:center; flex-wrap:wrap;">
                 <h3 style="margin:0;">${escapeHtml(exam.title || 'Đề chưa đặt tên')}</h3>
                 <span class="badge" style="padding:0.15rem 0.55rem; border-radius:999px; font-size:0.75rem; background:${exam.published !== false ? '#dcfce7' : '#f1f5f9'}; color:${exam.published !== false ? '#166534' : '#475569'};">
-                  ${exam.published !== false ? 'Đang mở thi' : 'Bản nháp'}
+                  ${exam.published !== false ? 'Đang mở' : 'Bản nháp (chưa giao được)'}
                 </span>
               </div>
               <p class="muted" style="margin:0.35rem 0 0; font-size:0.9rem;">
@@ -422,6 +449,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
               </p>
             </div>
             <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" data-assign-exam="${escapeHtml(exam.id)}">📨 Giao cho lớp</button>
               <button type="button" class="btn btn-outline" data-edit-exam="${escapeHtml(exam.id)}">✏️ Sửa / Duyệt câu hỏi</button>
               <button type="button" class="btn btn-outline" data-delete-exam="${escapeHtml(exam.id)}" style="color:#dc2626;">🗑️ Xóa</button>
             </div>
@@ -432,12 +460,21 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
     </div>
   `;
 
+  tabContainer.querySelectorAll('[data-assign-exam]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = exams.find((x) => x.id === btn.dataset.assignExam);
+      if (found) openAssignDialog(found);
+    });
+  });
+
   tabContainer.querySelectorAll('[data-edit-exam]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const found = exams.find((x) => x.id === btn.dataset.editExam);
       if (found) {
         adminState.editingExam = structuredClone(found);
         adminState.pdfPages = [];
+    adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
         adminState.activeTab = 'editor';
         renderAdminDashboard(rootContainer, admin);
       }
@@ -447,16 +484,103 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
   tabContainer.querySelectorAll('[data-delete-exam]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.deleteExam;
-      if (!confirm('Bạn có chắc chắn muốn xóa đề thi này không?')) return;
+      if (!confirm('Xóa đề thi này? Mọi lượt giao đề và bài nộp của đề này cũng sẽ bị xóa.')) return;
       try {
         await deleteExam(id);
         showToast('Đã xóa đề thi.', 'success');
         renderAdminDashboard(rootContainer, admin);
       } catch (err) {
-        showToast(err.message || 'Lỗi khi xóa đề thi.', 'error');
+        showToast(friendlyError(err), 'error');
       }
     });
   });
+}
+
+// Hộp thoại giao đề cho một hoặc nhiều lớp, kèm khung thời gian và số lượt làm bài
+async function openAssignDialog(exam) {
+  let classes;
+  let existing;
+  try {
+    [classes, existing] = await Promise.all([listClasses(), listAssignments(exam.id)]);
+  } catch (err) {
+    showToast(friendlyError(err), 'error');
+    return;
+  }
+  const assignedByClass = new Map(existing.map((a) => [a.class_id, a]));
+  const first = existing[0] || null;
+
+  const toLocalInput = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  };
+  const toIso = (value) => (value ? new Date(value).toISOString() : null);
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal';
+  dialog.style.cssText = 'max-width:540px; width:94%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;';
+  dialog.innerHTML = `
+    <form method="dialog" class="stack" id="assign-form">
+      <h2 style="margin:0; font-size:1.2rem;">Giao đề: ${escapeHtml(exam.title)}</h2>
+      ${classes.length
+        ? `<div class="stack" style="gap:0.4rem;">
+            <strong style="font-size:0.9rem;">Chọn lớp được làm đề này</strong>
+            ${classes.map((c) => `
+              <label style="display:flex; gap:0.5rem; align-items:center;">
+                <input type="checkbox" class="assign-class" value="${escapeHtml(c.id)}" ${assignedByClass.has(c.id) ? 'checked' : ''}>
+                <span>${escapeHtml(c.name)} <span class="muted" style="font-size:0.85rem;">(mã ${escapeHtml(c.join_code)})</span></span>
+              </label>`).join('')}
+          </div>`
+        : '<p class="muted">Bạn chưa có lớp nào. Hãy tạo lớp ở tab "Lớp học" trước.</p>'}
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+        <div class="field"><label for="assign-open">Mở từ (tùy chọn)</label>
+          <input type="datetime-local" id="assign-open" value="${toLocalInput(first?.opens_at)}"></div>
+        <div class="field"><label for="assign-close">Đóng lúc (tùy chọn)</label>
+          <input type="datetime-local" id="assign-close" value="${toLocalInput(first?.closes_at)}"></div>
+      </div>
+      <div class="field"><label for="assign-max">Số lượt làm bài tối đa mỗi học sinh (1–20)</label>
+        <input type="number" id="assign-max" min="1" max="20" value="${first?.max_attempts || 1}"></div>
+      <div class="row-between" style="margin-top:0.5rem;">
+        <button type="button" class="btn btn-outline" id="assign-cancel">Hủy</button>
+        <button type="submit" class="btn btn-primary" ${classes.length ? '' : 'disabled'}>Lưu giao đề</button>
+      </div>
+    </form>
+  `;
+  document.body.appendChild(dialog);
+  enableDialogBackdropClose(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#assign-cancel').addEventListener('click', () => dialog.close());
+
+  dialog.querySelector('#assign-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const opensAt = toIso(dialog.querySelector('#assign-open').value);
+    const closesAt = toIso(dialog.querySelector('#assign-close').value);
+    const maxAttempts = Number(dialog.querySelector('#assign-max').value);
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) {
+      showToast('Số lượt làm bài phải từ 1 đến 20.', 'error');
+      return;
+    }
+    if (opensAt && closesAt && new Date(closesAt) <= new Date(opensAt)) {
+      showToast('Thời gian đóng phải sau thời gian mở.', 'error');
+      return;
+    }
+    const chosen = [...dialog.querySelectorAll('.assign-class:checked')].map((el) => el.value);
+    try {
+      for (const classId of chosen) {
+        await assignExam({ examId: exam.id, classId, opensAt, closesAt, maxAttempts });
+      }
+      for (const a of existing) {
+        if (!chosen.includes(a.class_id)) await unassignExam(a.id);
+      }
+      showToast('Đã lưu giao đề.', 'success');
+      dialog.close();
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+    }
+  });
+
+  dialog.showModal();
 }
 
 function renderEditorTab(tabContainer, rootContainer, admin) {
@@ -491,10 +615,11 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
             </select>
           </div>
           <div class="field">
-            <label for="exam-show-solutions">Hiển thị đáp án sau nộp bài</label>
+            <label for="exam-show-solutions">Học sinh thấy gì sau khi nộp bài</label>
             <select id="exam-show-solutions">
-              <option value="true" ${draft.showSolutionAfterSubmit !== false ? 'selected' : ''}>Hiện ngay sau khi nộp bài</option>
-              <option value="false" ${draft.showSolutionAfterSubmit === false ? 'selected' : ''}>Chỉ Admin được phép xem</option>
+              <option value="full" ${resultVisibilityOf(draft) === 'full' ? 'selected' : ''}>Đáp án + lời giải + đúng/sai từng câu</option>
+              <option value="marks" ${resultVisibilityOf(draft) === 'marks' ? 'selected' : ''}>Chỉ đúng/sai từng câu (ẩn đáp án, lời giải)</option>
+              <option value="score" ${resultVisibilityOf(draft) === 'score' ? 'selected' : ''}>Chỉ tổng điểm (ẩn cả đúng/sai từng câu)</option>
             </select>
           </div>
         </div>
@@ -584,6 +709,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
         </div>
       </div>
 
+      <div id="import-check-bar"></div>
       <div id="staging-questions-list" class="stack"></div>
       ${
         draft.questions.length
@@ -600,7 +726,8 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     draft.title = tabContainer.querySelector('#exam-title').value.trim();
     draft.durationMinutes = Math.max(1, Number(tabContainer.querySelector('#exam-duration').value) || 60);
     draft.published = tabContainer.querySelector('#exam-status').value === 'true';
-    draft.showSolutionAfterSubmit = tabContainer.querySelector('#exam-show-solutions')?.value !== 'false';
+    const visValue = tabContainer.querySelector('#exam-show-solutions')?.value;
+    draft.resultVisibility = RESULT_VISIBILITY.includes(visValue) ? visValue : 'full';
     draft.description = tabContainer.querySelector('#exam-desc').value.trim();
   };
 
@@ -653,6 +780,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       if (result?.pdfPages?.length) {
         adminState.pdfPages = result.pdfPages;
       }
+      adminState.expectedCount = Number(result?.meta?.expectedCount) || null;
 
       if (!importedQuestions.length) {
         showToast('Không tìm thấy câu hỏi hợp lệ trong file này.', 'error');
@@ -782,6 +910,8 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       adminState.activeTab = 'exams';
       adminState.editingExam = null;
       adminState.pdfPages = [];
+    adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
       await renderAdminDashboard(rootContainer, admin);
     } catch (err) {
       console.error(err);
@@ -807,7 +937,170 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
   );
 }
 
+/** Thanh tóm tắt kết quả kiểm tra sau import */
+function renderCheckBar(summary) {
+  if (!summary.total) return '';
+  const globals = summary.globalIssues
+    .map((i) => `<div style="color:${CHECK_LEVEL_COLOR[i.level]}; font-size:0.88rem; font-weight:600;">⛔ ${escapeHtml(i.message)}</div>`)
+    .join('');
+  return `<div class="card stack" style="gap:0.45rem; border:1px solid #e2e8f0;">
+    <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+      <strong>Kiểm tra sau import</strong>
+      <span style="font-size:0.9rem;">✅ ${summary.ok} đạt · ⚠️ ${summary.warn} cảnh báo · ❌ ${summary.error} lỗi</span>
+    </div>
+    ${globals}
+    ${renderAiButton(summary)}
+    <label style="font-size:0.85rem; display:flex; gap:0.4rem; align-items:center; cursor:pointer;">
+      <input type="checkbox" id="import-check-only-issues" ${adminState.checkOnlyIssues ? 'checked' : ''}> Chỉ hiện câu cần kiểm tra
+    </label>
+  </div>`;
+}
+
+/** Khung cảnh báo trong từng thẻ câu hỏi */
+function renderCardCheck(item) {
+  if (!item || !item.issues.length) return '';
+  const color = CHECK_LEVEL_COLOR[item.level];
+  return `<div class="import-check-banner" style="border:1px solid ${color}; background:#ffffff; border-radius:8px; padding:0.5rem 0.7rem; font-size:0.85rem; margin-bottom:0.4rem;">
+    <strong style="color:${color};">${CHECK_LEVEL_LABEL[item.level]}</strong>
+    <ul style="margin:0.3rem 0 0 1.1rem; padding:0;">
+      ${item.issues.map((i) => `<li style="color:${CHECK_LEVEL_COLOR[i.level]};">${escapeHtml(i.message)}</li>`).join('')}
+    </ul>
+  </div>`;
+}
+
+/** Nút chạy AI trên các câu cảnh báo/lỗi (chỉ khi có key và có trang PDF) */
+function renderAiButton(summary) {
+  const flagged = summary.warn + summary.error;
+  if (!flagged) return '';
+  const hasKey = Boolean(localStorage.getItem(GEMINI_KEY_STORAGE));
+  const hasPages = adminState.pdfPages.length > 0;
+  const canRun = hasKey && hasPages;
+  const reason = !hasKey
+    ? 'Cần nhập Gemini API Key trong phần cấu hình Gemini.'
+    : 'Cần import PDF để AI đối chiếu với trang gốc (file DOCX không có trang).';
+  return `<div class="row" style="gap:0.6rem; flex-wrap:wrap; align-items:center;">
+    <button type="button" class="btn btn-outline" id="btn-ai-check-flagged" ${canRun ? '' : 'disabled'}>🤖 Kiểm tra AI ${flagged} câu cảnh báo/lỗi</button>
+    <span id="import-check-ai-status" class="muted" style="font-size:0.85rem;">${canRun ? 'AI chỉ đọc lại các trang có câu cần xem. Gợi ý không tự ghi đè.' : escapeHtml(reason)}</span>
+  </div>`;
+}
+
+/** Khung gợi ý của AI trong thẻ câu hỏi; giáo viên phải bấm "Áp dụng" mới ghi vào đề */
+function renderAiSuggestion(s) {
+  if (!s) return '';
+  const options = s.options.length
+    ? s.options.map((o, i) => `<div>${'ABCD'[i] || ''}. ${escapeHtml(o)}</div>`).join('')
+    : '';
+  return `<div class="ai-suggestion" style="border:1px dashed #7c3aed; background:#faf5ff; border-radius:8px; padding:0.6rem 0.8rem; font-size:0.88rem; margin-bottom:0.4rem;">
+    <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+      <strong style="color:#6d28d9;">🤖 Gợi ý từ AI (chưa áp dụng)</strong>
+      <span class="row" style="gap:0.4rem;">
+        <button type="button" class="btn btn-primary btn-ai-apply" style="font-size:0.8rem;">Áp dụng gợi ý</button>
+        <button type="button" class="btn btn-outline btn-ai-dismiss" style="font-size:0.8rem;">Bỏ qua</button>
+      </span>
+    </div>
+    <div style="white-space:pre-wrap; margin-top:0.4rem;">${escapeHtml(s.text)}</div>
+    ${options}
+    <div><strong>Đáp án:</strong> ${escapeHtml(s.correctAnswer || '(chưa có)')}</div>
+    ${s.imageUrl ? '<div class="muted" style="font-size:0.8rem;">Có ảnh hình được cắt từ trang PDF.</div>' : ''}
+  </div>`;
+}
+
+/** Gửi các câu cảnh báo/lỗi cùng trang PDF tương ứng lên AI để đọc lại */
+async function runAiCheckFlagged(draft, listEl, rootContainer, tabContainer, admin) {
+  const check = checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount });
+  const flagged = check.items
+    .filter((item) => item.level !== 'ok')
+    .map((item) => {
+      const q = draft.questions[item.index];
+      return {
+        number: Number(q.number) || item.number,
+        sourcePage: q.sourcePage || 1,
+        text: q.text || q.questionText || '',
+        type: q.type,
+        options: Array.isArray(q.options) ? q.options : []
+      };
+    });
+  if (!flagged.length) return;
+  const apiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  const statusEl = tabContainer.querySelector('#import-check-ai-status');
+  try {
+    const suggestions = await verifyFlaggedQuestionsWithAI(
+      flagged,
+      adminState.pdfPages,
+      apiKey,
+      (msg) => {
+        if (statusEl) statusEl.textContent = msg;
+      },
+      { fastMode: true }
+    );
+    adminState.aiSuggestions = suggestions;
+    showToast(`AI đọc lại được ${suggestions.size}/${flagged.length} câu. Xem gợi ý trong từng thẻ câu hỏi.`, 'success');
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'AI không kiểm tra được.', 'error');
+  }
+  renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+}
+
+/** Mở trang PDF gốc bên cạnh nội dung đã import để đối chiếu */
+async function openPdfPageViewer(pageNum, q) {
+  let dialog = document.getElementById('pdf-page-view-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'pdf-page-view-dialog';
+    dialog.className = 'modal';
+    dialog.style.cssText = 'max-width:1100px; width:96%; border-radius:12px; border:1px solid #cbd5e1; padding:1.25rem;';
+    document.body.appendChild(dialog);
+  }
+  const page = adminState.pdfPages.find((p) => p.pageNumber === pageNum) || adminState.pdfPages[0];
+  if (!page) {
+    showToast('Không còn trang PDF trong bộ nhớ. Hãy import lại file.', 'error');
+    return;
+  }
+  if (!page.canvas && typeof page.getCanvas === 'function') {
+    page.canvas = await page.getCanvas();
+  }
+  const opts = Array.isArray(q?.options) ? q.options : [];
+  dialog.innerHTML = `
+    <form method="dialog" class="stack" style="gap:0.75rem;">
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <h3 style="margin:0;">Đối chiếu Câu ${q?.number ?? ''} với trang ${pageNum} của PDF</h3>
+        <button type="submit" class="btn btn-outline">Đóng</button>
+      </div>
+      <div style="display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:1rem; align-items:start;">
+        <div id="pdf-page-view-scroll" style="overflow:auto; max-height:75vh; border:1px solid #e2e8f0; border-radius:8px;"></div>
+        <div class="stack" style="gap:0.5rem; max-height:75vh; overflow:auto; font-size:0.9rem;">
+          <div class="muted" style="font-size:0.78rem; font-weight:700;">NỘI DUNG ĐÃ IMPORT (LaTeX thô)</div>
+          <div style="white-space:pre-wrap; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.6rem;">${escapeHtml(q?.text || '')}</div>
+          ${opts.map((o, i) => `<div>${'ABCD'[i] || ''}. ${escapeHtml(o)}</div>`).join('')}
+          <div><strong>Đáp án:</strong> ${escapeHtml(q?.correctAnswer || '(chưa có)')}</div>
+        </div>
+      </div>
+    </form>`;
+  if (page.canvas) {
+    const copy = document.createElement('canvas');
+    copy.width = page.canvas.width;
+    copy.height = page.canvas.height;
+    copy.getContext('2d').drawImage(page.canvas, 0, 0);
+    copy.style.width = '100%';
+    copy.style.height = 'auto';
+    dialog.querySelector('#pdf-page-view-scroll').appendChild(copy);
+  }
+  dialog.showModal();
+}
+
 function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin) {
+  const check = checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount });
+  const barEl = listEl.parentElement?.querySelector('#import-check-bar');
+  if (barEl) {
+    barEl.innerHTML = renderCheckBar(check.summary);
+    barEl.querySelector('#btn-ai-check-flagged')?.addEventListener('click', () => runAiCheckFlagged(draft, listEl, rootContainer, tabContainer, admin));
+    barEl.querySelector('#import-check-only-issues')?.addEventListener('change', (e) => {
+      adminState.checkOnlyIssues = e.target.checked;
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
+  }
+
   if (!draft.questions.length) {
     listEl.innerHTML = `
       <div class="card muted" style="text-align:center; padding:2rem;">
@@ -835,7 +1128,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
             ];
 
       return `
-        <div class="card stack" data-q-index="${idx}" style="border-left:4px solid #2563eb;">
+        <div class="card stack" data-q-index="${idx}" data-check-level="${check.items[idx]?.level || 'ok'}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[check.items[idx]?.level || 'ok']};${adminState.checkOnlyIssues && check.items[idx]?.level === 'ok' ? 'display:none;' : ''}">${renderCardCheck(check.items[idx])}${renderAiSuggestion(adminState.aiSuggestions.get(Number(q.number)))}
           <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
             <div class="row" style="gap:0.5rem; align-items:center; flex-wrap:wrap;">
               <strong>Câu ${idx + 1}</strong>
@@ -855,6 +1148,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                   ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
                   : ''
               }
+              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${q.sourcePage}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
               <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
                 🖼️ Tải ảnh
                 <input type="file" class="q-image-upload" accept="image/*" style="display:none;">
@@ -965,9 +1259,37 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
     })
     .join('');
 
+  listEl.querySelectorAll('.btn-view-page').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.closest('[data-q-index]')?.dataset.qIndex);
+      openPdfPageViewer(Number(btn.dataset.page) || 1, draft.questions[idx]);
+    });
+  });
+
   listEl.querySelectorAll('[data-q-index]').forEach((cardEl) => {
     const idx = Number(cardEl.dataset.qIndex);
     const q = draft.questions[idx];
+    cardEl.querySelector('.btn-ai-apply')?.addEventListener('click', () => {
+      const s = adminState.aiSuggestions.get(Number(q.number));
+      if (!s) return;
+      if (s.text) {
+        q.text = s.text;
+        delete q.questionText;
+      }
+      if (q.type === 'multiple_choice' && s.options.length === 4) q.options = [...s.options];
+      if (s.correctAnswer) {
+        q.correctAnswer = q.type === 'multiple_choice' && /^[A-D]$/i.test(s.correctAnswer)
+          ? s.correctAnswer.toUpperCase()
+          : s.correctAnswer;
+      }
+      if (s.imageUrl && !q.imageUrl) q.imageUrl = s.imageUrl;
+      adminState.aiSuggestions.delete(Number(q.number));
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
+    cardEl.querySelector('.btn-ai-dismiss')?.addEventListener('click', () => {
+      adminState.aiSuggestions.delete(Number(q.number));
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
     const previewEl = cardEl.querySelector('.q-math-preview');
     const textInput = cardEl.querySelector('.q-text-input');
 
@@ -1254,143 +1576,299 @@ function openPdfCropperModal(rootContainer, initialPageNum, onCropped) {
   dialog.showModal();
 }
 
-function renderSubmissionsTab(tabContainer, exams, submissions, rootContainer, admin) {
-  const filtered =
-    adminState.submissionFilterExamId === 'all'
-      ? submissions
-      : submissions.filter((s) => s.examId === adminState.submissionFilterExamId);
+function renderClassesTab(tabContainer, classes, rootContainer, admin) {
+  const joinLink = window.location.origin + window.location.pathname + '#student';
+  tabContainer.innerHTML = `
+    <div class="stack">
+      <div class="card stack">
+        <h3 style="margin:0;">Tạo lớp học mới</h3>
+        <p class="muted" style="margin:0; font-size:0.9rem;">Học sinh mở trang <code>${escapeHtml(joinLink)}</code> và nhập mã lớp để vào lớp.</p>
+        <form id="create-class-form" class="row" style="gap:0.5rem; flex-wrap:wrap;">
+          <input type="text" id="new-class-name" maxlength="120" required placeholder="VD: Toán 12A1 - HK1" style="flex:1; min-width:240px;">
+          <button type="submit" class="btn btn-primary">+ Tạo lớp</button>
+        </form>
+      </div>
+
+      ${classes.length ? classes.map((c) => `
+        <div class="card stack">
+          <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+            <div>
+              <h3 style="margin:0;">${escapeHtml(c.name)}</h3>
+              <p class="muted" style="margin:0.25rem 0 0; font-size:0.9rem;">Mã mời: <strong style="font-size:1.1rem; letter-spacing:0.12em; color:#1d4ed8;">${escapeHtml(c.join_code)}</strong></p>
+            </div>
+            <button type="button" class="btn btn-outline" data-delete-class="${escapeHtml(c.id)}" style="color:#dc2626;">Xóa lớp</button>
+          </div>
+          <details data-roster="${escapeHtml(c.id)}">
+            <summary style="cursor:pointer; font-weight:600; color:#2563eb;">Danh sách học sinh</summary>
+            <div class="roster-body" style="margin-top:0.5rem;"><span class="muted">Đang tải...</span></div>
+          </details>
+        </div>`).join('') : '<div class="card muted" style="text-align:center; padding:2rem;">Chưa có lớp nào.</div>'}
+    </div>
+  `;
+
+  tabContainer.querySelector('#create-class-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = tabContainer.querySelector('#new-class-name').value.trim();
+    if (!name) return;
+    try {
+      await createClass(name);
+      showToast('Đã tạo lớp.', 'success');
+      renderAdminDashboard(rootContainer, admin);
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+    }
+  });
+
+  tabContainer.querySelectorAll('[data-delete-class]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Xóa lớp này? Danh sách học sinh và các lượt giao đề của lớp sẽ bị xóa.')) return;
+      try {
+        await deleteClass(btn.dataset.deleteClass);
+        showToast('Đã xóa lớp.', 'info');
+        renderAdminDashboard(rootContainer, admin);
+      } catch (err) {
+        showToast(friendlyError(err), 'error');
+      }
+    });
+  });
+
+  tabContainer.querySelectorAll('details[data-roster]').forEach((det) => {
+    det.addEventListener('toggle', async () => {
+      if (!det.open || det.dataset.loaded) return;
+      det.dataset.loaded = '1';
+      const body = det.querySelector('.roster-body');
+      try {
+        const rows = await listRoster(det.dataset.roster);
+        body.innerHTML = rows.length
+          ? '<table class="math-table"><thead><tr><th style="text-align:left;">Họ và tên</th><th>Lớp / Trường</th><th>Vào lớp lúc</th></tr></thead><tbody>' +
+            rows.map((r) => '<tr><td style="text-align:left;">' + escapeHtml(r.student_name) + '</td><td>' + escapeHtml(r.student_info || '—') + '</td><td>' + formatDateTime(r.joined_at) + '</td></tr>').join('') +
+            '</tbody></table>'
+          : '<span class="muted">Chưa có học sinh nào vào lớp.</span>';
+      } catch (err) {
+        body.innerHTML = '<span style="color:#dc2626;">' + escapeHtml(friendlyError(err)) + '</span>';
+      }
+    });
+  });
+}
+
+async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
+  if (!exams.length) {
+    tabContainer.innerHTML = '<div class="card muted" style="text-align:center; padding:2rem;">Chưa có đề thi nào để xem bài nộp.</div>';
+    return;
+  }
+  const examId = exams.some((e) => e.id === adminState.submissionFilterExamId)
+    ? adminState.submissionFilterExamId
+    : exams[0].id;
+  adminState.submissionFilterExamId = examId;
 
   tabContainer.innerHTML = `
     <div class="stack">
       <div class="card row-between" style="flex-wrap:wrap; gap:0.75rem;">
         <div class="row" style="gap:0.5rem; align-items:center;">
-          <label for="sub-exam-filter" style="font-weight:600;">Lọc theo đề:</label>
+          <label for="sub-exam-filter" style="font-weight:600;">Đề thi:</label>
           <select id="sub-exam-filter" style="padding:0.4rem 0.7rem; border-radius:6px; border:1px solid #cbd5e1;">
-            <option value="all">Tất cả đề thi (${submissions.length})</option>
-            ${exams
-              .map(
-                (ex) =>
-                  `<option value="${escapeHtml(ex.id)}" ${adminState.submissionFilterExamId === ex.id ? 'selected' : ''}>${escapeHtml(ex.title)}</option>`
-              )
-              .join('')}
+            ${exams.map((ex) => `<option value="${escapeHtml(ex.id)}" ${ex.id === examId ? 'selected' : ''}>${escapeHtml(ex.title)}</option>`).join('')}
           </select>
         </div>
+        <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
       </div>
-
-      ${
-        !filtered.length
-          ? `<div class="card muted" style="text-align:center; padding:2rem;">Chưa có bài nộp nào cho bộ lọc này.</div>`
-          : filtered
-              .map((sub) => {
-                const exam = exams.find((e) => e.id === sub.examId);
-                return `
-                  <div class="card stack" data-sub-id="${escapeHtml(sub.id)}">
-                    <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
-                      <div>
-                        <strong>${escapeHtml(sub.studentName || 'Học sinh ẩn danh')}</strong>
-                        ${sub.studentClass ? `<span class="muted">(${escapeHtml(sub.studentClass)})</span>` : ''} ·
-                        <span style="color:#2563eb; font-weight:600;">${escapeHtml(sub.examTitle || exam?.title || 'Đề thi')}</span>
-                        <div class="muted" style="font-size:0.85rem; margin-top:0.2rem;">
-                          Nộp lúc: ${formatDateTime(sub.submittedAt)} · Thời gian làm: ${formatDuration(sub.durationSeconds || 0)}
-                        </div>
-                      </div>
-                      <div class="row" style="gap:0.6rem; align-items:center;">
-                        <span style="font-size:1.15rem; font-weight:800; color:#16a34a;">
-                          ${Number(sub.totalScore ?? sub.score ?? 0).toFixed(2)} / ${Number(sub.maxScore || 10).toFixed(2)} đ
-                        </span>
-                        <button type="button" class="btn btn-outline btn-delete-sub" data-id="${escapeHtml(sub.id)}" style="color:#dc2626;">Xóa</button>
-                      </div>
-                    </div>
-
-                    ${
-                      exam
-                        ? `<details>
-                            <summary style="cursor:pointer; font-weight:600; font-size:0.9rem; color:#2563eb;">Xem chi tiết bài làm & Chấm tự luận</summary>
-                            <div class="stack sub-detail-math" style="margin-top:0.75rem; padding-top:0.75rem; border-top:1px solid #e2e8f0;">
-                              ${(exam.questions || [])
-                                .map((q, qIdx) => {
-                                  const ans = sub.answers?.[q.id] ?? sub.answers?.[qIdx] ?? '';
-                                  const autoRes = gradeQuestion(q, ans);
-                                  const manualPts = sub.manualScores?.[q.id];
-                                  const awarded = manualPts !== undefined ? Number(manualPts) : autoRes.earnedPoints;
-                                  return `
-                                    <div style="padding:0.65rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
-                                      <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
-                                        <strong>Câu ${qIdx + 1}:</strong>
-                                        ${
-                                          q.type === 'essay'
-                                            ? `<div class="row" style="gap:0.4rem; align-items:center;">
-                                                <label style="font-size:0.82rem;">Điểm tự luận (tối đa ${q.points || 1}):</label>
-                                                <input type="number" class="essay-grade-input" data-q-id="${escapeHtml(q.id)}" step="0.25" min="0" max="${q.points || 10}" value="${awarded}" style="width:72px; padding:0.2rem 0.4rem;">
-                                              </div>`
-                                            : `<span style="font-size:0.85rem; font-weight:600; color:${awarded > 0 ? '#16a34a' : '#dc2626'};">${awarded} / ${q.points || 1} đ</span>`
-                                        }
-                                      </div>
-                                      <div style="margin-top:0.3rem;">${formatRichQuestionHtml(q.text || q.questionText || '')}</div>
-                                      <div style="margin-top:0.35rem; font-size:0.9rem; color:#334155;">
-                                        <strong>Bài làm:</strong> ${escapeHtml(typeof ans === 'object' ? JSON.stringify(ans) : String(ans || '(Bỏ trống)'))}
-                                      </div>
-                                    </div>
-                                  `;
-                                })
-                                .join('')}
-                              <div class="row" style="justify-content:flex-end;">
-                                <button type="button" class="btn btn-primary btn-save-grade" data-sub-id="${escapeHtml(sub.id)}">Lưu điểm chấm</button>
-                              </div>
-                            </div>
-                          </details>`
-                        : ''
-                    }
-                  </div>
-                `;
-              })
-              .join('')
-      }
+      <div id="stats-box" class="card muted">Đang tính thống kê...</div>
+      <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
     </div>
   `;
 
-  renderMath(tabContainer);
-
   tabContainer.querySelector('#sub-exam-filter').addEventListener('change', (e) => {
     adminState.submissionFilterExamId = e.target.value;
-    renderSubmissionsTab(tabContainer, exams, submissions, rootContainer, admin);
+    renderAdminDashboard(rootContainer, admin);
   });
 
-  tabContainer.querySelectorAll('.btn-delete-sub').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!confirm('Xóa bài nộp này?')) return;
-      await deleteSubmission(btn.dataset.id);
-      showToast('Đã xóa bài nộp.', 'info');
-      renderAdminDashboard(rootContainer, admin);
-    });
-  });
+  const typeLabel = { multiple_choice: 'Trắc nghiệm', true_false: 'Đúng/Sai', short_answer: 'Điền đáp số', essay: 'Tự luận' };
+  let attemptsCache = [];
 
-  tabContainer.querySelectorAll('.btn-save-grade').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const subId = btn.dataset.subId;
-      const sub = submissions.find((s) => s.id === subId);
-      const exam = exams.find((e) => e.id === sub?.examId);
-      if (!sub || !exam) return;
+  try {
+    const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
+    attemptsCache = attempts;
 
-      const card = btn.closest('[data-sub-id]');
-      const manualScores = { ...(sub.manualScores || {}) };
-      card.querySelectorAll('.essay-grade-input').forEach((inp) => {
-        manualScores[inp.dataset.qId] = Math.max(0, Number(inp.value) || 0);
+    const statsBox = tabContainer.querySelector('#stats-box');
+    statsBox.className = 'card stack';
+    statsBox.innerHTML = `
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <h3 style="margin:0;">Thống kê đề</h3>
+        <span class="muted">Bài đã nộp: <strong>${stats.submitted}</strong> · Điểm trung bình: <strong>${stats.average_score ?? '—'}</strong></span>
+      </div>
+      ${stats.questions.length ? `
+      <div style="overflow-x:auto;"><table class="math-table">
+        <thead><tr><th>Câu</th><th>Loại</th><th>Điểm</th><th>Số bài làm</th><th>Tỉ lệ đúng</th></tr></thead>
+        <tbody>
+          ${stats.questions.map((q) => `<tr>
+            <td>Câu ${q.position}</td>
+            <td>${typeLabel[q.type] || q.type}</td>
+            <td>${q.points}</td>
+            <td>${q.answered}</td>
+            <td>${q.type === 'essay' || q.correct_rate === null ? '—' : Math.round(q.correct_rate * 100) + '%'}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>` : ''}
+    `;
+
+    const listEl = tabContainer.querySelector('#attempt-list');
+    if (!attempts.length) {
+      listEl.innerHTML = '<div class="card muted" style="text-align:center; padding:2rem;">Chưa có bài nộp nào cho đề này.</div>';
+    } else {
+      listEl.innerHTML = attempts.map((a) => {
+        const className = a.exam_assignments?.classes?.name || '';
+        const submitted = Boolean(a.submitted_at);
+        return `
+          <div class="card stack" data-attempt-id="${escapeHtml(a.id)}">
+            <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+              <div>
+                <strong>${escapeHtml(a.student_name || 'Học sinh ẩn danh')}</strong>
+                ${className ? `<span class="muted">(Lớp ${escapeHtml(className)}${a.student_info ? ' · ' + escapeHtml(a.student_info) : ''})</span>` : ''}
+                · Lượt ${a.attempt_no}
+                <div class="muted" style="font-size:0.85rem; margin-top:0.2rem;">
+                  ${submitted ? 'Nộp lúc: ' + formatDateTime(a.submitted_at) : 'Đang làm (chưa nộp)'}
+                  ${a.tab_switches > 0 ? ` · <span style="color:#b45309;">⚠️ Rời tab ${a.tab_switches} lần</span>` : ''}
+                </div>
+              </div>
+              <div class="row" style="gap:0.6rem; align-items:center;">
+                <span data-score-of="${escapeHtml(a.id)}" style="font-size:1.1rem; font-weight:800; color:#16a34a;">
+                  ${submitted ? Number(a.score ?? 0).toFixed(2) + ' / ' + Number(a.max_score ?? 0).toFixed(2) + ' đ' : '—'}
+                </span>
+                <button type="button" class="btn btn-outline" data-open-attempt="${escapeHtml(a.id)}">Chi tiết & chấm tự luận</button>
+              </div>
+            </div>
+            <div data-detail-of="${escapeHtml(a.id)}"></div>
+          </div>`;
+      }).join('');
+
+      listEl.querySelectorAll('[data-open-attempt]').forEach((btn) => {
+        btn.addEventListener('click', () => toggleAttemptDetail(listEl, btn.dataset.openAttempt));
       });
+    }
+  } catch (err) {
+    tabContainer.querySelector('#attempt-list').innerHTML =
+      '<div class="card" style="color:#dc2626;">' + escapeHtml(friendlyError(err)) + '</div>';
+  }
 
-      let newTotal = 0;
-      (exam.questions || []).forEach((q, qIdx) => {
-        if (manualScores[q.id] !== undefined) {
-          newTotal += Number(manualScores[q.id]);
-        } else {
-          const ans = sub.answers?.[q.id] ?? sub.answers?.[qIdx];
-          newTotal += gradeQuestion(q, ans).earnedPoints;
-        }
-      });
-
-      await updateSubmissionGrade(subId, { manualScores, totalScore: newTotal, score: newTotal });
-      showToast('Đã cập nhật điểm tự luận!', 'success');
-      renderAdminDashboard(rootContainer, admin);
-    });
+  tabContainer.querySelector('#btn-export-csv').addEventListener('click', () => {
+    if (!attemptsCache.length) {
+      showToast('Chưa có bài nộp để xuất.', 'info');
+      return;
+    }
+    downloadCsv(attemptsCache, examId);
   });
+}
+
+async function toggleAttemptDetail(listEl, attemptId) {
+  const box = listEl.querySelector('[data-detail-of="' + attemptId + '"]');
+  if (box.dataset.open === '1') {
+    box.innerHTML = '';
+    box.dataset.open = '';
+    return;
+  }
+  box.dataset.open = '1';
+  box.innerHTML = '<div class="muted" style="margin-top:0.75rem;">Đang tải chi tiết...</div>';
+  try {
+    const detail = await getAttemptDetail(attemptId);
+    renderAttemptDetail(box, detail, attemptId, listEl);
+  } catch (err) {
+    box.innerHTML = '<div style="color:#dc2626; margin-top:0.75rem;">' + escapeHtml(friendlyError(err)) + '</div>';
+  }
+}
+
+function formatTeacherAnswer(item) {
+  const ua = item.user_answer;
+  if (item.type === 'true_false') {
+    if (!ua || typeof ua !== 'object') return '(Bỏ trống)';
+    return Object.entries(ua).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ');
+  }
+  if (ua === null || ua === undefined || String(ua).trim() === '') return '(Bỏ trống)';
+  return formatRichQuestionHtml(String(ua));
+}
+
+function formatTeacherKey(item) {
+  const key = item.answer_key;
+  if (item.type === 'essay') return '';
+  if (item.type === 'true_false') {
+    return key && typeof key === 'object'
+      ? Object.entries(key).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ')
+      : '';
+  }
+  return formatRichQuestionHtml(String(key ?? ''));
+}
+
+function renderAttemptDetail(box, detail, attemptId, listEl) {
+  const items = detail.items || [];
+  box.dataset.open = '1';
+  box.innerHTML = `
+    <div class="stack" style="margin-top:0.75rem; padding-top:0.75rem; border-top:1px solid #e2e8f0;">
+      ${items.map((item, idx) => {
+        const isEssay = item.type === 'essay';
+        const scoreControl = isEssay
+          ? `<div class="row" style="gap:0.4rem; align-items:center;">
+               <label style="font-size:0.85rem;">Điểm tự luận (tối đa ${item.points}):</label>
+               <input type="number" class="essay-grade-input" data-q-id="${escapeHtml(item.question_id)}" step="0.25" min="0" max="${item.points}" value="${item.earned}" style="width:80px; padding:0.2rem 0.4rem;">
+             </div>`
+          : `<span style="font-size:0.85rem; font-weight:600; color:${item.is_correct ? '#16a34a' : '#dc2626'};">${item.earned} / ${item.points} đ</span>`;
+        return `
+          <div style="padding:0.65rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
+            <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
+              <strong>Câu ${idx + 1}</strong>
+              ${scoreControl}
+            </div>
+            <div style="margin-top:0.3rem;" class="sub-detail-math">${formatRichQuestionHtml(item.body?.text || '')}</div>
+            <div style="margin-top:0.35rem; font-size:0.9rem;"><strong>Bài làm:</strong> ${formatTeacherAnswer(item)}</div>
+            ${isEssay ? '' : `<div style="font-size:0.9rem; color:#15803d;"><strong>Đáp án:</strong> ${formatTeacherKey(item)}</div>`}
+            ${item.explanation ? `<div style="font-size:0.85rem; color:#334155; margin-top:0.25rem;"><strong>Lời giải:</strong> ${formatRichQuestionHtml(item.explanation)}</div>` : ''}
+          </div>`;
+      }).join('')}
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" data-save-grade="${escapeHtml(attemptId)}">Lưu điểm chấm</button>
+      </div>
+    </div>`;
+  renderMath(box);
+
+  box.querySelector('[data-save-grade]').addEventListener('click', async (e) => {
+    const manual = {};
+    box.querySelectorAll('.essay-grade-input').forEach((inp) => {
+      manual[inp.dataset.qId] = Math.max(0, Number(inp.value) || 0);
+    });
+    e.currentTarget.disabled = true;
+    try {
+      const result = await gradeAttempt(attemptId, manual);
+      const scoreEl = listEl.querySelector('[data-score-of="' + attemptId + '"]');
+      if (scoreEl) scoreEl.textContent = Number(result.score).toFixed(2) + ' / ' + Number(result.max_score).toFixed(2) + ' đ';
+      showToast('Đã lưu điểm chấm.', 'success');
+      renderAttemptDetail(box, await getAttemptDetail(attemptId), attemptId, listEl);
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+      e.currentTarget.disabled = false;
+    }
+  });
+}
+
+function downloadCsv(attempts, examId) {
+  const header = ['Họ tên', 'Lớp', 'Thông tin', 'Lượt', 'Bắt đầu', 'Nộp lúc', 'Điểm', 'Điểm tối đa', 'Số lần rời tab'];
+  const rows = attempts.map((a) => [
+    a.student_name,
+    a.exam_assignments?.classes?.name || '',
+    a.student_info || '',
+    a.attempt_no,
+    a.started_at || '',
+    a.submitted_at || '',
+    a.score ?? '',
+    a.max_score ?? '',
+    a.tab_switches,
+  ]);
+  const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  // BOM giúp Excel hiển thị đúng tiếng Việt
+  const csv = String.fromCharCode(0xfeff) + [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'diem-' + String(examId).slice(0, 8) + '.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

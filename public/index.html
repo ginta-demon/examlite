@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hệ Thống Thi Trắc Nghiệm & Tự Luận Trực Tuyến</title>
+  <title>Cổng Luyện Thi Trực Tuyến - ExamLite</title>
 
   <!-- Font chữ chuẩn tiếng Việt & Toán học -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -11,19 +11,20 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
   <!-- 1. KaTeX: Hiển thị công thức Toán học LaTeX sắc nét -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script src="./vendor/supabase.js"></script>
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
+  <script defer src="./vendor/katex/katex.min.js"></script>
+  <script defer src="./vendor/katex/contrib/auto-render.min.js"></script>
 
   <!-- 2. JSZip: Giải nén cấu trúc XML (OMML) & Media của file Word / Google Docs (.docx) -->
-  <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script defer src="./vendor/jszip.min.js"></script>
 
   <!-- 3. PDF.js: Đọc văn bản, tọa độ ký tự và render trang PDF ra Canvas -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="./vendor/pdfjs-3.11.174/pdf.min.js"></script>
   <script>
     if (window.pdfjsLib) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        './vendor/pdfjs-3.11.174/pdf.worker.min.js';
     }
   </script>
 
@@ -92,6 +93,11 @@
   </header>
 
   <main id="app" class="container" style="max-width:1180px; margin:1.5rem auto; padding:0 1rem;"></main>
+
+  <footer style="max-width:1180px; margin:0 auto 2rem; padding:0 1rem; font-size:0.85rem; color:#64748b; text-align:center;">
+    <a href="./privacy.html" style="color:#2563eb;">Chính sách bảo mật</a>
+    <div style="margin-top:0.75rem;"><button type="button" id="btn-back-to-top" class="btn btn-outline">⬆ Lên đầu trang</button></div>
+  </footer>
 
   <div id="toast-container" aria-live="polite"></div>
 
