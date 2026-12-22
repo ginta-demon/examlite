@@ -2321,3 +2321,102 @@ function parseCsvQuestions(csvRaw) {
     };
   });
 }
+
+/* ============================================================================
+ * PHẦN 4: AI KIỂM TRA LẠI CÁC CÂU BỊ ĐÁNH DẤU (CHỈ GỬI TRANG CHỨA CÂU CẦN XEM)
+ * ============================================================================ */
+
+const FLAGGED_VERIFY_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      number: { type: 'INTEGER' },
+      type: { type: 'STRING', enum: ['multiple_choice', 'true_false', 'short_answer', 'essay'] },
+      questionText: { type: 'STRING' },
+      options: { type: 'ARRAY', items: { type: 'STRING' } },
+      correctAnswer: { type: 'STRING' },
+      figureBox: { type: 'ARRAY', items: { type: 'INTEGER' } }
+    },
+    required: ['number', 'questionText']
+  }
+};
+
+/**
+ * Đọc lại các câu bị đánh dấu bằng Gemini Vision, dùng ảnh trang đã có trong bộ nhớ.
+ * Chỉ gửi những trang chứa câu cần xem, mỗi trang một lần gọi API.
+ * Trả về Map: số câu -> gợi ý (chưa ghi đè dữ liệu; giáo viên quyết định áp dụng).
+ * @param {Array<{number:number, sourcePage:number, text:string, type:string, options:string[]}>} flagged
+ * @param {Array<{pageNumber:number, canvas?:HTMLCanvasElement, getCanvas?:Function}>} pdfPages
+ */
+export async function verifyFlaggedQuestionsWithAI(flagged, pdfPages, apiKey, onProgress = () => {}, opts = {}) {
+  const key = String(apiKey || '').trim();
+  if (!key) throw new Error('Chưa có Gemini API Key. Hãy nhập key trong phần cấu hình Gemini.');
+  const suggestions = new Map();
+  if (!Array.isArray(flagged) || !flagged.length) return suggestions;
+
+  const candidateModels = orderModelsByPreference(
+    await resolveGeminiVisionCandidates(key),
+    opts.fastMode !== false
+  );
+
+  const byPage = new Map();
+  for (const item of flagged) {
+    const page = Number(item.sourcePage) || 1;
+    if (!byPage.has(page)) byPage.set(page, []);
+    byPage.get(page).push(item);
+  }
+  const pages = [...byPage.keys()].sort((a, b) => a - b);
+
+  for (let i = 0; i < pages.length; i++) {
+    const pageNumber = pages[i];
+    const items = byPage.get(pageNumber);
+    onProgress(`AI đọc lại trang ${pageNumber} (${items.length} câu)...`, Math.round((i / pages.length) * 100));
+
+    const entry = (pdfPages || []).find((p) => p.pageNumber === pageNumber);
+    if (!entry) continue;
+    if (!entry.canvas && typeof entry.getCanvas === 'function') {
+      entry.canvas = await entry.getCanvas();
+    }
+    const canvas = entry.canvas;
+    if (!canvas) continue;
+
+    const current = items.map((it) => ({ number: it.number, type: it.type, text: it.text, options: it.options }));
+    const parts = [
+      { inlineData: { mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] } },
+      {
+        text: `Đây là ảnh trang ${pageNumber} của đề thi. Chỉ đọc lại các câu số ${JSON.stringify(items.map((it) => it.number))}.
+Dữ liệu hiện tại (có thể sai hoặc thiếu): ${JSON.stringify(current)}.
+Trả về JSON ARRAY, mỗi phần tử gồm: number, type, questionText (giữ LaTeX trong $...$), options (đúng 4 phương án nếu là trắc nghiệm, không kèm chữ A–D), correctAnswer (A–D nếu trắc nghiệm có đáp án trên trang, hoặc đáp số nếu là điền đáp án), figureBox [ymin,xmin,ymax,xmax] thang 0..1000 nếu câu có hình, đồ thị hoặc bảng biến thiên trên trang.
+Nếu không thấy câu trên trang thì bỏ qua câu đó. Không bịa nội dung không có trên trang.`
+      }
+    ];
+
+    try {
+      const result = await callGeminiVisionWithFallback(key, candidateModels, parts, FLAGGED_VERIFY_SCHEMA);
+      for (const item of result.parsedBatch || []) {
+        const number = Number(item.number);
+        if (!Number.isFinite(number) || !items.some((it) => it.number === number)) continue;
+        const suggestion = {
+          type: ['multiple_choice', 'true_false', 'short_answer', 'essay'].includes(item.type) ? item.type : '',
+          text: normalizeMathText(item.questionText || ''),
+          options: (item.options || [])
+            .map((o) => normalizeMathText(stripLeadingOptionPrefix(String(o || '').trim())))
+            .slice(0, 4),
+          correctAnswer: String(item.correctAnswer || '').trim(),
+          imageUrl: ''
+        };
+        if (Array.isArray(item.figureBox) && item.figureBox.length === 4) {
+          suggestion.imageUrl = cropCanvasRegion(canvas, item.figureBox, 10);
+        }
+        suggestions.set(number, suggestion);
+      }
+    } catch (error) {
+      if (/API Key/i.test(String(error?.message || ''))) throw error;
+      console.warn('AI kiểm tra lại trang', pageNumber, 'lỗi:', error);
+    }
+  }
+
+  onProgress('AI đã đọc lại xong.', 100);
+  return suggestions;
+}

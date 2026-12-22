@@ -38,6 +38,7 @@ import {
   enableDialogBackdropClose
 } from './ui-helpers.js';
 import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
+import { verifyFlaggedQuestionsWithAI } from './parser.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
 
@@ -149,6 +150,7 @@ let adminState = {
   pdfPages: [],
   expectedCount: null,
   checkOnlyIssues: false,
+  aiSuggestions: new Map(),
   submissionFilterExamId: 'all'
 };
 
@@ -357,6 +359,7 @@ async function renderAdminDashboard(container, admin) {
     adminState.editingExam = createEmptyExamDraft();
     adminState.pdfPages = [];
     adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
     adminState.activeTab = 'editor';
     renderAdminDashboard(container, admin);
   });
@@ -470,6 +473,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
         adminState.editingExam = structuredClone(found);
         adminState.pdfPages = [];
     adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
         adminState.activeTab = 'editor';
         renderAdminDashboard(rootContainer, admin);
       }
@@ -904,6 +908,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       adminState.editingExam = null;
       adminState.pdfPages = [];
     adminState.expectedCount = null;
+    adminState.aiSuggestions = new Map();
       await renderAdminDashboard(rootContainer, admin);
     } catch (err) {
       console.error(err);
@@ -941,6 +946,7 @@ function renderCheckBar(summary) {
       <span style="font-size:0.9rem;">✅ ${summary.ok} đạt · ⚠️ ${summary.warn} cảnh báo · ❌ ${summary.error} lỗi</span>
     </div>
     ${globals}
+    ${renderAiButton(summary)}
     <label style="font-size:0.85rem; display:flex; gap:0.4rem; align-items:center; cursor:pointer;">
       <input type="checkbox" id="import-check-only-issues" ${adminState.checkOnlyIssues ? 'checked' : ''}> Chỉ hiện câu cần kiểm tra
     </label>
@@ -957,6 +963,80 @@ function renderCardCheck(item) {
       ${item.issues.map((i) => `<li style="color:${CHECK_LEVEL_COLOR[i.level]};">${escapeHtml(i.message)}</li>`).join('')}
     </ul>
   </div>`;
+}
+
+/** Nút chạy AI trên các câu cảnh báo/lỗi (chỉ khi có key và có trang PDF) */
+function renderAiButton(summary) {
+  const flagged = summary.warn + summary.error;
+  if (!flagged) return '';
+  const hasKey = Boolean(localStorage.getItem(GEMINI_KEY_STORAGE));
+  const hasPages = adminState.pdfPages.length > 0;
+  const canRun = hasKey && hasPages;
+  const reason = !hasKey
+    ? 'Cần nhập Gemini API Key trong phần cấu hình Gemini.'
+    : 'Cần import PDF để AI đối chiếu với trang gốc (file DOCX không có trang).';
+  return `<div class="row" style="gap:0.6rem; flex-wrap:wrap; align-items:center;">
+    <button type="button" class="btn btn-outline" id="btn-ai-check-flagged" ${canRun ? '' : 'disabled'}>🤖 Kiểm tra AI ${flagged} câu cảnh báo/lỗi</button>
+    <span id="import-check-ai-status" class="muted" style="font-size:0.85rem;">${canRun ? 'AI chỉ đọc lại các trang có câu cần xem. Gợi ý không tự ghi đè.' : escapeHtml(reason)}</span>
+  </div>`;
+}
+
+/** Khung gợi ý của AI trong thẻ câu hỏi; giáo viên phải bấm "Áp dụng" mới ghi vào đề */
+function renderAiSuggestion(s) {
+  if (!s) return '';
+  const options = s.options.length
+    ? s.options.map((o, i) => `<div>${'ABCD'[i] || ''}. ${escapeHtml(o)}</div>`).join('')
+    : '';
+  return `<div class="ai-suggestion" style="border:1px dashed #7c3aed; background:#faf5ff; border-radius:8px; padding:0.6rem 0.8rem; font-size:0.88rem; margin-bottom:0.4rem;">
+    <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+      <strong style="color:#6d28d9;">🤖 Gợi ý từ AI (chưa áp dụng)</strong>
+      <span class="row" style="gap:0.4rem;">
+        <button type="button" class="btn btn-primary btn-ai-apply" style="font-size:0.8rem;">Áp dụng gợi ý</button>
+        <button type="button" class="btn btn-outline btn-ai-dismiss" style="font-size:0.8rem;">Bỏ qua</button>
+      </span>
+    </div>
+    <div style="white-space:pre-wrap; margin-top:0.4rem;">${escapeHtml(s.text)}</div>
+    ${options}
+    <div><strong>Đáp án:</strong> ${escapeHtml(s.correctAnswer || '(chưa có)')}</div>
+    ${s.imageUrl ? '<div class="muted" style="font-size:0.8rem;">Có ảnh hình được cắt từ trang PDF.</div>' : ''}
+  </div>`;
+}
+
+/** Gửi các câu cảnh báo/lỗi cùng trang PDF tương ứng lên AI để đọc lại */
+async function runAiCheckFlagged(draft, listEl, rootContainer, tabContainer, admin) {
+  const check = checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount });
+  const flagged = check.items
+    .filter((item) => item.level !== 'ok')
+    .map((item) => {
+      const q = draft.questions[item.index];
+      return {
+        number: Number(q.number) || item.number,
+        sourcePage: q.sourcePage || 1,
+        text: q.text || q.questionText || '',
+        type: q.type,
+        options: Array.isArray(q.options) ? q.options : []
+      };
+    });
+  if (!flagged.length) return;
+  const apiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  const statusEl = tabContainer.querySelector('#import-check-ai-status');
+  try {
+    const suggestions = await verifyFlaggedQuestionsWithAI(
+      flagged,
+      adminState.pdfPages,
+      apiKey,
+      (msg) => {
+        if (statusEl) statusEl.textContent = msg;
+      },
+      { fastMode: true }
+    );
+    adminState.aiSuggestions = suggestions;
+    showToast(`AI đọc lại được ${suggestions.size}/${flagged.length} câu. Xem gợi ý trong từng thẻ câu hỏi.`, 'success');
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'AI không kiểm tra được.', 'error');
+  }
+  renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
 }
 
 /** Mở trang PDF gốc bên cạnh nội dung đã import để đối chiếu */
@@ -1011,6 +1091,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
   const barEl = listEl.parentElement?.querySelector('#import-check-bar');
   if (barEl) {
     barEl.innerHTML = renderCheckBar(check.summary);
+    barEl.querySelector('#btn-ai-check-flagged')?.addEventListener('click', () => runAiCheckFlagged(draft, listEl, rootContainer, tabContainer, admin));
     barEl.querySelector('#import-check-only-issues')?.addEventListener('change', (e) => {
       adminState.checkOnlyIssues = e.target.checked;
       renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
@@ -1044,7 +1125,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
             ];
 
       return `
-        <div class="card stack" data-q-index="${idx}" data-check-level="${check.items[idx]?.level || 'ok'}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[check.items[idx]?.level || 'ok']};${adminState.checkOnlyIssues && check.items[idx]?.level === 'ok' ? 'display:none;' : ''}">${renderCardCheck(check.items[idx])}
+        <div class="card stack" data-q-index="${idx}" data-check-level="${check.items[idx]?.level || 'ok'}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[check.items[idx]?.level || 'ok']};${adminState.checkOnlyIssues && check.items[idx]?.level === 'ok' ? 'display:none;' : ''}">${renderCardCheck(check.items[idx])}${renderAiSuggestion(adminState.aiSuggestions.get(Number(q.number)))}
           <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
             <div class="row" style="gap:0.5rem; align-items:center; flex-wrap:wrap;">
               <strong>Câu ${idx + 1}</strong>
@@ -1185,6 +1266,27 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
   listEl.querySelectorAll('[data-q-index]').forEach((cardEl) => {
     const idx = Number(cardEl.dataset.qIndex);
     const q = draft.questions[idx];
+    cardEl.querySelector('.btn-ai-apply')?.addEventListener('click', () => {
+      const s = adminState.aiSuggestions.get(Number(q.number));
+      if (!s) return;
+      if (s.text) {
+        q.text = s.text;
+        delete q.questionText;
+      }
+      if (q.type === 'multiple_choice' && s.options.length === 4) q.options = [...s.options];
+      if (s.correctAnswer) {
+        q.correctAnswer = q.type === 'multiple_choice' && /^[A-D]$/i.test(s.correctAnswer)
+          ? s.correctAnswer.toUpperCase()
+          : s.correctAnswer;
+      }
+      if (s.imageUrl && !q.imageUrl) q.imageUrl = s.imageUrl;
+      adminState.aiSuggestions.delete(Number(q.number));
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
+    cardEl.querySelector('.btn-ai-dismiss')?.addEventListener('click', () => {
+      adminState.aiSuggestions.delete(Number(q.number));
+      renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
+    });
     const previewEl = cardEl.querySelector('.q-math-preview');
     const textInput = cardEl.querySelector('.q-text-input');
 
