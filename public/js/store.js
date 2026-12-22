@@ -1,6 +1,7 @@
 // Lớp truy cập dữ liệu: toàn bộ thao tác đi qua Supabase (Postgres + RLS + RPC).
 // Giáo viên và học sinh dùng hai phiên đăng nhập riêng (storageKey khác nhau) để không ghi đè lên nhau.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm';
+// supabase-js 2.121.0 (UMD, tự host trong public/vendor để không phụ thuộc CDN)
+const { createClient } = window.supabase;
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
