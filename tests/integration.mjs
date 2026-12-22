@@ -177,6 +177,51 @@ async function main() {
   check('sửa đáp án -> chấm lại bài đã nộp (3.5 = 4.5 - 1)', afterEdit.score === 3.5, String(afterEdit.score));
   must(await tA.rpc('save_exam', { p_exam: buildExam(ids, 'B') }), 'save_exam revert');
 
+  // Hạn mức gói miễn phí: dùng thử 7 ngày, sau đó tối đa 3 đề (chỉ tính đề mới)
+  const tQ = mk();
+  must(await tQ.auth.signUp({ email: 'tq' + stamp + '@example.test', password: PW }), 'signup Q');
+  const uidQ = (await tQ.auth.getUser()).data.user.id;
+  const planQ0 = must(await tQ.rpc('my_plan'), 'my_plan Q0');
+  check('1a. giáo viên mới đang dùng thử, 0/3 đề', planQ0.in_trial === true && planQ0.exam_count === 0 && planQ0.exam_limit === 3, JSON.stringify(planQ0));
+  // Đang dùng thử: không giới hạn số đề (tạo 4 đề đều thành công)
+  const trialExamRes = [];
+  for (const n of [1, 2, 3, 4]) trialExamRes.push(await tQ.rpc('save_exam', { p_exam: { title: 'Đề dùng thử ' + n, questions: [] } }));
+  check('1a. đang dùng thử: tạo được 4 đề, không bị chặn', trialExamRes.every((r) => !r.error), JSON.stringify(trialExamRes.map((r) => r.error?.message ?? 'ok')));
+  const planQ0b = must(await tQ.rpc('my_plan'), 'my_plan Q0b');
+  check('1a. đang dùng thử: my_plan báo in_trial true, 4 đề', planQ0b.in_trial === true && planQ0b.exam_count === 4, JSON.stringify(planQ0b));
+  const daysAgo = (d, extraMs = 0) => new Date(Date.now() - d * 86400_000 - extraMs).toISOString();
+  must(await admin.from('teachers').update({ trial_started_at: daysAgo(8) }).eq('id', uidQ), 'trial Q 8 ngày');
+  const planQ1 = must(await tQ.rpc('my_plan'), 'my_plan Q1');
+  check('1b. hết dùng thử sau 8 ngày', planQ1.in_trial === false, JSON.stringify(planQ1));
+  // Quá mốc 7 ngày 1 giây thì đã hết (so sánh nghiêm ngặt: đúng 7 ngày cũng là hết, nhưng không thể ghim chính xác theo đồng hồ).
+  must(await admin.from('teachers').update({ trial_started_at: daysAgo(7, 1000) }).eq('id', uidQ), 'trial Q 7 ngày');
+  check('1b. đúng 7 ngày thì đã hết dùng thử', must(await tQ.rpc('my_plan'), 'my_plan Q2').in_trial === false);
+  must(await admin.from('teachers').update({ trial_started_at: daysAgo(7, -60_000) }).eq('id', uidQ), 'trial Q gần 7 ngày');
+  check('1b. còn 1 phút thì vẫn đang dùng thử', must(await tQ.rpc('my_plan'), 'my_plan Q3').in_trial === true);
+  await expectError('1b. giáo viên không tự đổi được mốc dùng thử', tQ.from('teachers').update({ trial_started_at: new Date().toISOString() }).eq('id', uidQ).select(), 'permission denied');
+
+  const tR = mk();
+  must(await tR.auth.signUp({ email: 'tr' + stamp + '@example.test', password: PW }), 'signup R');
+  const uidR = (await tR.auth.getUser()).data.user.id;
+  must(await admin.from('teachers').update({ trial_started_at: daysAgo(8) }).eq('id', uidR), 'trial R 8 ngày');
+  const quotaRes = await Promise.all([1, 2, 3, 4].map((n) => tR.rpc('save_exam', { p_exam: { title: 'Đề hạn mức ' + n, questions: [] } })));
+  const quotaOk = quotaRes.filter((r) => !r.error);
+  const quotaRejected = quotaRes.filter((r) => r.error && String(r.error.message).includes('exam_quota_reached'));
+  check('1c. 4 lượt tạo đề song song hết dùng thử: đúng 3 thành công, 1 bị chặn exam_quota_reached',
+    quotaOk.length === 3 && quotaRejected.length === 1, JSON.stringify(quotaRes.map((r) => r.error?.message ?? 'ok')));
+  const rExams = must(await tR.from('exams').select('id'), 'exams R');
+  check('1c. giáo viên R có đúng 3 đề', rExams.length === 3, String(rExams.length));
+  await expectError('1c. chèn thẳng vào bảng exams khi đã đủ 3 đề bị chặn (không qua save_exam)',
+    tR.from('exams').insert({ teacher_id: uidR, title: 'Chèn trực tiếp' }), 'exam_quota_reached');
+  await expectError('1c. tạo thêm đề mới khi đã đủ 3 bị chặn', tR.rpc('save_exam', { p_exam: { title: 'Đề thứ 4', questions: [] } }), 'exam_quota_reached');
+  check('1c. my_plan báo 3/3 và hết dùng thử', await (async () => { const p = must(await tR.rpc('my_plan'), 'my_plan R'); return p.exam_count === 3 && p.in_trial === false; })());
+  const editedId = must(await tR.rpc('save_exam', { p_exam: { id: rExams[0].id, title: 'Đã sửa khi đủ hạn mức', questions: [] } }), 'sửa đề khi đủ hạn mức');
+  check('1d. sửa đề đã có khi đủ 3 đề và hết dùng thử vẫn được', editedId === rExams[0].id);
+  must(await tR.from('exams').delete().eq('id', rExams[1].id), 'xóa đề R');
+  must(await tR.rpc('save_exam', { p_exam: { title: 'Đề mới sau khi xóa', questions: [] } }), 'tạo đề sau khi xóa');
+  check('1e. xóa 1 đề thì tạo được đề mới', must(await tR.rpc('my_plan'), 'my_plan R2').exam_count === 3);
+  await expectError('1f. học sinh ẩn danh gọi my_plan bị từ chối not_teacher', s1.rpc('my_plan'), 'not_teacher');
+
   // Chế độ hiển thị kết quả sau nộp bài
   const setVisibility = (showSolutions, showItems) => tA.rpc('save_exam', { p_exam: { ...buildExam(ids, 'B'), showSolutionAfterSubmit: showSolutions, showItemResults: showItems } });
   must(await setVisibility(false, true), 'visibility marks');
@@ -246,6 +291,8 @@ async function main() {
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);
+  await admin.auth.admin.deleteUser(uidQ);
+  await admin.auth.admin.deleteUser(uidR);
 }
 
 try {
