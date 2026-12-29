@@ -10,13 +10,20 @@ declare
   types text[];
   texts text[];
   labels int[];
+  masked text;
   phrase text;
   tok text[];
   num int;
   prev int;
   target int;
-  keep int;
   total int;
+  -- Chỉ dùng [0-9]: \d còn khớp chữ số full-width, Ả Rập và làm lỗi khi đổi sang int
+  num_re constant text := '[0-9]{1,3}(?![0-9])';
+  sep_re constant text := '(?:,|và|VÀ|đến|ĐẾN|tới|-|–|—)';
+  list_end constant text := '(?=\s*$|\s*[].,:;?!)–—-]|\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?![[:alpha:]]))';
+  phrase_re constant text := '(?:^|[^[:alnum:]])((?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|CHO|CÁC|TỪ)\s+(?:câu|CÂU))'
+    || '(?:\s+(?:hỏi|HỎI))?(?:\s+(?:số|SỐ))?(?:\s+(?:từ|TỪ))?\s+' || num_re
+    || '(?:\s*' || sep_re || '\s*(?:(?:[Cc]âu|CÂU)\s+' || num_re || '|' || num_re || list_end || '))*)';
 begin
   select array_agg(q.id order by q.position), array_agg(q.type order by q.position),
          array_agg(normalize(coalesce(q.body ->> 'text', ''), NFC) order by q.position)
@@ -26,29 +33,28 @@ begin
   labels := array(select generate_series(1, total));
 
   for i in 1..total loop
-    for phrase in
-      select m[1] from regexp_matches(texts[i],
-        '(?:^|[^[:alnum:]])((?:Câu|(?:[Ởở]|[Tt]rong|[Cc]ác)\s+câu)\s+\d{1,3}(?!\d)(?:\s*(?:,|và|đến|tới|-|–|—)\s*(?:[Cc]âu\s+)?\d{1,3}(?!\d))*)', 'g') as m
-    loop
+    -- Che số lượng ("2 điểm", "4 phương án") và nhãn ý "Câu 1)" ở đầu dòng
+    masked := regexp_replace(texts[i], '[0-9]+(?:[.,][0-9]+)?\s*(?:điểm|phương án|lựa chọn|phút|%)', '#', 'gi');
+    masked := regexp_replace(masked, '(^|\n)([ \t]*(?:Câu|CÂU)\s+)[0-9]{1,3}(?=\))', '\1\2#', 'g');
+    for phrase in select m[1] from regexp_matches(masked, phrase_re, 'g') as m loop
       prev := null;
       for tok in
-        select regexp_matches(phrase, '(,|và|đến|tới|-|–|—)?\s*(?:[Cc]âu\s+)?(\d{1,3})', 'g')
+        select regexp_matches(phrase, '(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?\s*(?:(?:[Cc]âu|CÂU)\s+)?([0-9]{1,3})', 'g')
       loop
         num := tok[2]::int;
         exit when prev is not null and not (num > prev and num <= prev + 10);
-        for n in (case when tok[1] in ('đến', 'tới', '-', '–', '—') and prev is not null then prev + 1 else num end)..num loop
-          -- Ưu tiên số thứ tự toàn đề cùng loại câu, rồi số thứ tự trong phần
-          if n between 1 and total and types[n] = types[i] then
-            target := n;
-          else
-            select s.idx into target from (
+        for n in (case when tok[1] in ('đến', 'ĐẾN', 'tới', '-', '–', '—') and prev is not null then prev + 1 else num end)..num loop
+          -- Trong câu mang số n theo toàn đề và theo phần (cùng loại), chọn câu gần nhất, ưu tiên câu đứng trước
+          select c.idx into target from (
+            select n as idx where n between 1 and total and types[n] = types[i]
+            union all
+            select s.idx from (
               select g.idx, row_number() over (order by g.idx) as rn
                 from generate_series(1, total) as g(idx) where types[g.idx] = types[i]
-            ) s where s.rn = n;
-          end if;
+            ) s where s.rn = n
+          ) c order by abs(c.idx - i), (c.idx > i) limit 1;
           if target is not null and labels[target] <> labels[i] then
-            keep := least(labels[target], labels[i]);
-            labels := array_replace(labels, greatest(labels[target], labels[i]), keep);
+            labels := array_replace(labels, greatest(labels[target], labels[i]), least(labels[target], labels[i]));
           end if;
         end loop;
         prev := num;

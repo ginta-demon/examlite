@@ -119,7 +119,8 @@ test('phổ điểm: lấy lượt tốt nhất, quy thang 10, đồng hạng, l
   assert.deepEqual(shared.ranking.map((r) => [r.name, r.score10]), [['pc1', 9], ['Bình', 4]]);
 });
 
-const { linkedBlocks, relabelText, relabelDisplayed } = await load('question-refs.js');
+const { linkedBlocks, relabelText, relabelDisplayed, describeBlocks } = await load('question-refs.js');
+const { REF_CASES } = await import('./ref-cases.mjs');
 const mcq = (text) => ({ type: 'multiple_choice', text });
 const saq = (text) => ({ type: 'short_answer', text });
 
@@ -141,6 +142,31 @@ test('không nhận nhầm số trong đề bài thường', () => {
   assert.deepEqual(linkedBlocks(qs), [0, 1, 2, 3, 4]);
   // "Câu 3, 2 điểm": số 2 đứng sau dấu phẩy không phải câu tham chiếu
   assert.deepEqual(linkedBlocks([mcq('a'), mcq('b'), mcq('c'), mcq('Ở Câu 3, 2 điểm M, N')]), [0, 1, 2, 2]);
+});
+
+test('các cách viết tham chiếu và các con số không phải số câu', () => {
+  for (const c of REF_CASES) {
+    assert.deepEqual(linkedBlocks(c.qs.map(([type, text]) => ({ type, text }))), c.expected, c.name);
+  }
+});
+
+test('con số không phải số câu thì giữ nguyên khi đánh lại số', () => {
+  const qs = Array.from({ length: 30 }, () => mcq('a'));
+  const plusTwenty = (i) => i + 21;
+  for (const [before, after] of [
+    ['ở Câu 3, 4 điểm S, A, B, C', 'ở Câu 23, 4 điểm S, A, B, C'],
+    ['các câu 2 điểm và các câu 1 điểm', 'các câu 2 điểm và các câu 1 điểm'],
+    ['Trong các câu 0,5 điểm', 'Trong các câu 0,5 điểm'],
+    ['Câu 1) Tính.\nCâu 2) Vẽ.', 'Câu 1) Tính.\nCâu 2) Vẽ.'],
+    ['(xem Câu 2)', '(xem Câu 22)'],
+    ['các câu từ 2 đến 4.', 'các câu từ 22 đến 24.'],
+  ]) assert.equal(relabelText(before, 9, qs, plusTwenty), after);
+});
+
+test('mô tả các cụm cho giáo viên', () => {
+  const qs = [mcq('a'), mcq('b'), mcq('c'), mcq('Ở Câu 3'), mcq('Ở Câu 3'), mcq('f'), mcq('Ở Câu 1')];
+  assert.equal(describeBlocks(qs), '1, 7; 3–5');
+  assert.equal(describeBlocks([mcq('a'), mcq('b')]), '');
 });
 
 test('đề đánh số lại theo từng phần và chữ có dấu dạng tổ hợp', () => {

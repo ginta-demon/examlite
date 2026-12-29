@@ -29,6 +29,7 @@ import {
 import { freeFeatures, proFeatures, proPriceHtml, contactHtml } from './plans.js';
 import { summarizeScores, classNamesOf } from './score-stats.js';
 import { openPrintDialog } from './print-exam.js';
+import { describeBlocks } from './question-refs.js';
 import {
   parseQuizContent,
   parseQuizFile,
@@ -876,6 +877,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
             <input type="checkbox" id="exam-shuffle-options" ${draft.shuffleOptions ? 'checked' : ''}>
             <span>Đảo đáp án A–D (không dùng nếu phương án nhắc đến nhau, ví dụ "Cả A và B"; chữ "Chọn B" trong lời giải vẫn theo đề gốc, trang kết quả có bảng quy đổi)</span>
           </label>
+          ${linkedNoteHtml(draft.questions)}
         </div>
       </div>
 
@@ -2160,6 +2162,15 @@ function formatTeacherKey(item) {
       : '';
   }
   return formatRichQuestionHtml(String(key ?? '')) + (item.type === 'multiple_choice' ? seenLetterHtml(item, String(key ?? '')) : '');
+}
+
+// Các câu nhắc đến nhau sẽ đi cùng nhau khi đảo câu; hiện ra để giáo viên kiểm tra
+function linkedNoteHtml(questions) {
+  const groups = describeBlocks(questions.map((q) => ({ type: q.type || 'multiple_choice', text: q.text || q.questionText || '' })));
+  return '<div class="muted" style="font-size:0.85rem;">' + (groups
+    ? 'Khi đảo câu, các câu sau đi thành cụm: <strong>' + escapeHtml(groups) + '</strong>. '
+    : 'Không thấy câu nào nhắc đến câu khác. ') +
+    'Nếu còn câu dùng chung dữ kiện mà chưa được gom, hãy tắt đảo câu.</div>';
 }
 
 function figureHtml(url, alt) {

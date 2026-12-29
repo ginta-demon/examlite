@@ -1,5 +1,6 @@
 // Xem trước và in đề (hoặc lưu PDF bằng hộp thoại in của trình duyệt). Công thức hiển thị bằng KaTeX.
 import { buildVariants, MAX_VARIANTS } from './print-variants.js';
+import { describeBlocks } from './question-refs.js';
 import { sanitizeImageUrl } from './parser.js';
 import { escapeHtml, formatRichQuestionHtml, renderMath, enableDialogBackdropClose } from './ui-helpers.js';
 
@@ -90,12 +91,14 @@ export function openPrintDialog(exam) {
   dialog.id = 'print-dialog';
   dialog.className = 'modal';
   dialog.style.cssText = 'max-width:460px; width:94%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;';
+  const groups = describeBlocks((exam.questions || []).map((q) => ({ type: q.type || 'multiple_choice', text: q.text || q.questionText || '' })));
   dialog.innerHTML = `
     <form class="stack" id="print-form">
       <h2 style="margin:0; font-size:1.15rem;">In đề: ${escapeHtml(exam.title)}</h2>
       <div class="field"><label for="print-count">Số mã đề (1–${MAX_VARIANTS})</label>
         <input type="number" id="print-count" min="1" max="${MAX_VARIANTS}" value="4" required></div>
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-q" checked> Đảo thứ tự câu trong từng phần</label>
+      ${groups ? '<p class="muted" style="margin:0; font-size:0.85rem;">Các câu đi thành cụm: <strong>' + escapeHtml(groups) + '</strong></p>' : ''}
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-o" checked> Đảo đáp án A–D</label>
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-key" checked> Kèm bảng đáp án (trang cuối)</label>
       <p class="muted" style="margin:0; font-size:0.85rem;">Tắt đảo đáp án nếu có phương án nhắc đến nhau ("Cả A và B"). Sửa đề (thêm, bớt câu) sẽ làm các mã đề đổi theo, nên hãy in đề và đáp án cùng một lần.</p>

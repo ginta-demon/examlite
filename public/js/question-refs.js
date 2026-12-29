@@ -3,15 +3,32 @@
 // Module thuần (không phụ thuộc DOM) để kiểm thử bằng Node.
 
 const MAX_SPAN = 10;
-// "Câu 23", "ở câu 3", "Câu 2, 3 và 4", "từ Câu 2 đến Câu 4"
-const PHRASE_RE = /(?<![\p{L}\p{N}])(?:Câu|(?:[Ởở]|[Tt]rong|[Cc]ác)\s+câu)\s+\d{1,3}(?!\d)(?:\s*(?:,|và|đến|tới|-|–|—)\s*(?:[Cc]âu\s+)?\d{1,3}(?!\d))*/gu;
-const NUMBER_RE = /(,|và|đến|tới|-|–|—)?(\s*(?:[Cc]âu\s+)?)(\d{1,3})/gu;
-const RANGE_SEPARATORS = new Set(['đến', 'tới', '-', '–', '—']);
+const NUM = '[0-9]{1,3}(?![0-9])';
+const SEPARATOR = '(?:,|và|VÀ|đến|ĐẾN|tới|-|–|—)';
+// Số viết tiếp sau dấu phẩy, "và", "đến" mà không kèm chữ "câu" chỉ được tính khi theo sau là dấu câu hoặc từ nối,
+// để "Câu 3, 4 đường thẳng" không biến số 4 thành số câu
+const LIST_END = '(?=\\s*$|\\s*[.,:;?!)\\]–—-]|\\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?!\\p{L}))';
+// "Câu 23", "ở câu 3", "Câu 2, 3 và 4", "các câu hỏi từ 2 đến 4", "từ Câu 2 đến Câu 4"
+const PHRASE_RE = new RegExp(
+  '(?<![\\p{L}\\p{N}])(?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|CHO|CÁC|TỪ)\\s+(?:câu|CÂU))' +
+  '(?:\\s+(?:hỏi|HỎI))?(?:\\s+(?:số|SỐ))?(?:\\s+(?:từ|TỪ))?\\s+' + NUM +
+  '(?:\\s*' + SEPARATOR + '\\s*(?:(?:[Cc]âu|CÂU)\\s+' + NUM + '|' + NUM + LIST_END + '))*', 'gu');
+const NUMBER_RE = /(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?(\s*(?:(?:[Cc]âu|CÂU)\s+)?)([0-9]{1,3})/gu;
+const RANGE_SEPARATORS = new Set(['đến', 'ĐẾN', 'tới', '-', '–', '—']);
+// "2 điểm", "0,5 điểm", "4 phương án" là số lượng, không phải số câu
+const MEASURE_RE = /[0-9]+(?:[.,][0-9]+)?\s*(?:điểm|phương án|lựa chọn|phút|%)/giu;
+// "Câu 1)" ở đầu dòng là nhãn ý của câu tự luận
+const LABEL_RE = /(^|\n)([ \t]*(?:Câu|CÂU)\s+)([0-9]{1,3})(?=\))/gu;
 
-// Các số câu được nhắc tới. Số trong danh sách phải tăng dần và gần nhau, để "Câu 3, 2 điểm M" chỉ tính Câu 3.
+// Che các số không phải số câu bằng '#', giữ nguyên độ dài để vị trí trong chuỗi không đổi
+const mask = (text) => text
+  .replace(MEASURE_RE, (m) => '#'.repeat(m.length))
+  .replace(LABEL_RE, (m, start, label, digits) => start + label + '#'.repeat(digits.length));
+
+// Các số câu được nhắc tới. Số trong danh sách phải tăng dần và gần nhau.
 function references(text) {
   const found = [];
-  for (const phrase of text.matchAll(PHRASE_RE)) {
+  for (const phrase of mask(text).matchAll(PHRASE_RE)) {
     let previous = null;
     for (const m of phrase[0].matchAll(NUMBER_RE)) {
       const [, separator, gap, digits] = m;
@@ -25,17 +42,23 @@ function references(text) {
   return found;
 }
 
-// Câu mang số `number` khi nhìn từ câu `from`: ưu tiên số thứ tự toàn đề cùng loại câu,
-// rồi số thứ tự trong phần (đề đánh lại số ở mỗi phần), cuối cùng là số toàn đề khác loại.
+// Câu mang số `number` khi nhìn từ câu `from`. Đề có thể đánh số toàn đề hoặc đánh lại ở mỗi phần,
+// nên trong hai câu cùng loại có thể mang số đó, chọn câu gần `from` nhất (ưu tiên câu đứng trước).
+// Không có câu cùng loại thì hiểu là số toàn đề.
 function resolve(originals, from, number) {
   const type = originals[from].type;
-  const global = originals[number - 1];
-  if (global && global.type === type) return number - 1;
+  const candidates = [];
+  if (originals[number - 1]?.type === type) candidates.push(number - 1);
   let seen = 0;
   for (let i = 0; i < originals.length; i++) {
-    if (originals[i].type === type && ++seen === number) return i;
+    if (originals[i].type === type && ++seen === number) {
+      candidates.push(i);
+      break;
+    }
   }
-  return global ? number - 1 : -1;
+  candidates.sort((a, b) => Math.abs(a - from) - Math.abs(b - from) || (a > from) - (b > from));
+  if (candidates.length) return candidates[0];
+  return originals[number - 1] ? number - 1 : -1;
 }
 
 // Với mỗi câu (theo thứ tự gốc), chỉ số câu đầu tiên của cụm chứa nó. Chỉ nối các câu cùng loại.
@@ -54,6 +77,22 @@ export function linkedBlocks(originals) {
     }
   });
   return block;
+}
+
+// Mô tả các cụm cho giáo viên kiểm tra, ví dụ "3–5; 40, 42"
+export function describeBlocks(originals) {
+  const groups = new Map();
+  linkedBlocks(originals).forEach((first, i) => {
+    if (!groups.has(first)) groups.set(first, []);
+    groups.get(first).push(i + 1);
+  });
+  const ranges = (numbers) => numbers.reduce((runs, n) => {
+    const last = runs[runs.length - 1];
+    if (last && last[1] === n - 1) last[1] = n;
+    else runs.push([n, n]);
+    return runs;
+  }, []).map(([a, b]) => (a === b ? String(a) : a + '–' + b)).join(', ');
+  return [...groups.values()].filter((g) => g.length > 1).map(ranges).join('; ');
 }
 
 export function relabelText(text, from, originals, newNumberOf) {

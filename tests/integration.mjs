@@ -421,6 +421,20 @@ async function main() {
   check('cụm: mỗi câu kèm vị trí gốc để đánh lại số tham chiếu',
     runs.every((qs) => qs.every((q) => textsOf(qs).length === 12 && Number.isInteger(q.position)) && qs.find((q) => q.body.text === groupTexts[2]).position === 3));
 
+  // ---------- SQL nhận diện cụm giống hệt trình duyệt ----------
+  const { REF_CASES } = await import('./ref-cases.mjs');
+  const wrong = [];
+  for (const [n, c] of REF_CASES.entries()) {
+    const id = must(await tA.rpc('save_exam', { p_exam: { title: 'Ca ' + n + ' ' + stamp,
+      questions: c.qs.map(([type, text]) => ({ type, points: 1, answer: 'A', body: { text } })) } }), 'save case ' + n);
+    const res = await admin.rpc('_question_blocks', { p_exam_id: id });
+    const ids = must(await tA.from('questions').select('id').eq('exam_id', id).order('position'), 'case ids').map((q) => q.id);
+    const got = res.error ? res.error.message
+      : ids.map((qid) => res.data.find((r) => r.question_id === qid).block - 1);
+    if (JSON.stringify(got) !== JSON.stringify(c.expected)) wrong.push(c.name + ' → ' + JSON.stringify(got));
+  }
+  check('cụm: SQL cho đúng kết quả mong đợi trên mọi ca', !wrong.length, wrong.join(' | '));
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);
