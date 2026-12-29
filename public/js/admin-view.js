@@ -2162,6 +2162,11 @@ function formatTeacherKey(item) {
   return formatRichQuestionHtml(String(key ?? '')) + (item.type === 'multiple_choice' ? seenLetterHtml(item, String(key ?? '')) : '');
 }
 
+function figureHtml(url, alt) {
+  const safe = sanitizeImageUrl(url || '');
+  return safe ? '<div class="question-figure"><img src="' + safe + '" alt="' + escapeHtml(alt) + '" loading="lazy"></div>' : '';
+}
+
 function renderAttemptDetail(box, detail, attemptId, listEl) {
   const items = detail.items || [];
   box.dataset.open = '1';
@@ -2188,9 +2193,11 @@ function renderAttemptDetail(box, detail, attemptId, listEl) {
               ${scoreControl}
             </div>
             <div style="margin-top:0.3rem;" class="sub-detail-math">${formatRichQuestionHtml(item.body?.text || '')}</div>
+            ${figureHtml(item.body?.imageUrl, 'Hình câu ' + (idx + 1))}
             <div style="margin-top:0.35rem; font-size:0.9rem;"><strong>Bài làm:</strong> ${formatTeacherAnswer(item)}</div>
             ${isEssay ? '' : `<div style="font-size:0.9rem; color:#15803d;"><strong>Đáp án:</strong> ${formatTeacherKey(item)}</div>`}
             ${item.explanation ? `<div style="font-size:0.85rem; color:#334155; margin-top:0.25rem;"><strong>Lời giải:</strong> ${formatRichQuestionHtml(item.explanation)}</div>` : ''}
+            ${figureHtml(item.explanation_image, 'Hình lời giải câu ' + (idx + 1))}
           </div>`;
       }).join('')}
       <div class="row" style="justify-content:flex-end;">

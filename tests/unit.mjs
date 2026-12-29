@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-// Repo không khai báo "type": "module" nên nạp module (không có import) qua data URL.
-async function load(name) {
-  const code = await readFile(new URL('../public/js/' + name, import.meta.url), 'utf8');
-  return import('data:text/javascript,' + encodeURIComponent(code));
+// Repo không khai báo "type": "module" nên nạp module qua data URL; import tương đối được thay đệ quy.
+async function dataUrl(name) {
+  let code = await readFile(new URL('../public/js/' + name, import.meta.url), 'utf8');
+  for (const [line, dep] of [...code.matchAll(/from '\.\/([\w-]+\.js)'/g)].map((m) => [m[0], m[1]])) {
+    const url = await dataUrl(dep);
+    code = code.replace(line, () => 'from "' + url + '"');
+  }
+  return 'data:text/javascript,' + encodeURIComponent(code);
 }
+const load = async (name) => import(await dataUrl(name));
 
 const { formatRichQuestionHtml, formatAnswerHtml, csvCell } = await load('ui-helpers.js');
 const { buildVariants } = await load('print-variants.js');
@@ -112,4 +117,69 @@ test('phổ điểm: lấy lượt tốt nhất, quy thang 10, đồng hạng, l
   // Hai học sinh dùng chung một máy (cùng phiên ẩn danh) vẫn là hai dòng
   const shared = summarizeScores([attempt('pc1', '12A', 18), { ...attempt('pc1', '12A', 8), student_name: 'Bình' }]);
   assert.deepEqual(shared.ranking.map((r) => [r.name, r.score10]), [['pc1', 9], ['Bình', 4]]);
+});
+
+const { linkedBlocks, relabelText, relabelDisplayed } = await load('question-refs.js');
+const mcq = (text) => ({ type: 'multiple_choice', text });
+const saq = (text) => ({ type: 'short_answer', text });
+
+test('câu tham chiếu nhau thành một cụm (mẫu "ở Câu 23" trong đề thật)', () => {
+  const qs = [mcq('Câu mở đầu'), mcq('Khác'), mcq('Cho hình chóp $S.ABCD$.'),
+    mcq('Với hình chóp $S.ABCD$ ở Câu 3, thể tích khối chóp'), mcq('Với hình chóp ở câu 3, khoảng cách'), mcq('Khác nữa')];
+  assert.deepEqual(linkedBlocks(qs), [0, 1, 2, 2, 2, 5]);
+});
+
+test('danh sách và khoảng "Câu 2 đến Câu 4" nối cả câu ở giữa', () => {
+  assert.deepEqual(linkedBlocks([mcq('a'), mcq('Dùng dữ kiện này cho Câu 3 và 4.'), mcq('c'), mcq('d')]), [0, 1, 1, 1]);
+  assert.deepEqual(linkedBlocks([mcq('Đọc đoạn sau rồi trả lời từ Câu 2 đến Câu 4'), mcq('b'), mcq('c'), mcq('d'), mcq('e')]), [0, 0, 0, 0, 4]);
+  assert.deepEqual(linkedBlocks([mcq('Trả lời các câu 2-3'), mcq('b'), mcq('c')]), [0, 0, 0]);
+});
+
+test('không nhận nhầm số trong đề bài thường', () => {
+  const qs = [mcq('a'), mcq('Mỗi câu 1 điểm, đúng câu 1 được thưởng'), mcq('Câu lạc bộ có 1 người'),
+    mcq('Xét 1 điểm trong câu chuyện'), mcq('Ở Câu 99 không tồn tại')];
+  assert.deepEqual(linkedBlocks(qs), [0, 1, 2, 3, 4]);
+  // "Câu 3, 2 điểm": số 2 đứng sau dấu phẩy không phải câu tham chiếu
+  assert.deepEqual(linkedBlocks([mcq('a'), mcq('b'), mcq('c'), mcq('Ở Câu 3, 2 điểm M, N')]), [0, 1, 2, 2]);
+});
+
+test('đề đánh số lại theo từng phần và chữ có dấu dạng tổ hợp', () => {
+  const qs = [mcq('a'), mcq('b'), saq('c'), saq('d'), saq('Dùng kết quả ở Câu 1.'.normalize('NFD'))];
+  assert.deepEqual(linkedBlocks(qs), [0, 1, 2, 3, 2]);
+});
+
+test('đánh lại số tham chiếu theo số câu mới', () => {
+  const qs = [mcq('a'), mcq('b'), mcq('c'), mcq('d'), mcq('e')];
+  const newNumber = (i) => [3, 4, 5, 1, 2][i];
+  assert.equal(relabelText('Ở Câu 2, xem thêm Câu 4 và 5; Câu 99; 2 điểm', 0, qs, newNumber), 'Ở Câu 4, xem thêm Câu 1 và 2; Câu 99; 2 điểm');
+});
+
+test('đề đã đảo: sửa cả lời giải; đề giữ nguyên thứ tự thì không đụng tới chữ', () => {
+  const item = (text, extra = {}) => ({ type: 'multiple_choice', body: { text, options: ['Như Câu 1', 'x', 'y', 'z'] }, ...extra });
+  const [first, second] = [item('Cho hình.'), item('Ở Câu 1, tính', { explanation: 'Theo Câu 1 ta có' })];
+  const same = [first, second];
+  assert.equal(relabelDisplayed(same, [0, 1]), same);
+  // Hiển thị: một câu khác đứng đầu, rồi tới cụm
+  const other = item('Khác');
+  const shown = relabelDisplayed([other, first, second], [2, 0, 1]);
+  assert.equal(shown[2].body.text, 'Ở Câu 2, tính');
+  assert.equal(shown[2].explanation, 'Theo Câu 2 ta có');
+  assert.equal(shown[2].body.options[0], 'Như Câu 2');
+  assert.equal(second.body.text, 'Ở Câu 1, tính', 'không sửa dữ liệu gốc');
+});
+
+test('trộn đề in: cụm câu đi liền nhau và số tham chiếu trỏ đúng câu', () => {
+  const m = (text) => ({ type: 'multiple_choice', text, options: ['a', 'b', 'c', 'd'], correctAnswer: 'A' });
+  const paper = [m('M1'), m('M2'), m('HINH'), m('Ở Câu 3, V = ?'), m('Ở Câu 3, d = ?'), m('M6'), m('M7'), m('M8')];
+  const variants = buildVariants(paper, { count: 8, seed: 5 });
+  const starts = new Set();
+  for (const v of variants) {
+    const texts = v.questions.map((q) => q.text);
+    const at = texts.indexOf('HINH');
+    starts.add(at);
+    assert.deepEqual(texts.slice(at + 1, at + 3), ['Ở Câu ' + (at + 1) + ', V = ?', 'Ở Câu ' + (at + 1) + ', d = ?']);
+  }
+  assert.ok(starts.size > 1, 'cả cụm vẫn được đảo vị trí');
+  const [plain] = buildVariants(paper, { shuffleQuestions: false });
+  assert.equal(plain.questions[3].text, 'Ở Câu 3, V = ?');
 });

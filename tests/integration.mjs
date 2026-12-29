@@ -390,6 +390,37 @@ async function main() {
   await expectError('start_attempt không cấp cho người chưa đăng nhập', mk().rpc('start_attempt', { p_assignment_id: shufAsg }), 'permission denied');
   await expectError('trang cũ: không làm tiếp được lượt đã đảo đáp án', sNew.rpc('start_attempt', { p_assignment_id: shufAsg }), 'client_outdated');
 
+  // ---------- Câu dùng chung dữ kiện đi thành cụm khi đảo ----------
+  const link = (type, text, answer) => ({ type, points: 1, answer,
+    body: type === 'multiple_choice' ? { text, options: ['w', 'x', 'y', 'z'] } : { text } });
+  const groupTexts = ['M1', 'M2', 'Cho hình chóp S.ABCD.', 'Thể tích khối chóp ở Câu 3 là', 'Ở câu 3, khoảng cách là', 'M6', 'M7', 'Câu lạc bộ có 2 người'];
+  const groupId = must(await tA.rpc('save_exam', { p_exam: {
+    title: 'Đề cụm ' + stamp, durationMinutes: 30, isPublished: true, shuffleQuestions: true,
+    questions: [...groupTexts.map((t) => link('multiple_choice', t, 'A')),
+      link('short_answer', 'S1', '1'), link('short_answer', 'Dùng kết quả ở Câu 1.', '1'), link('short_answer', 'S3', '1'), link('short_answer', 'S4', '1')],
+  } }), 'save group');
+  const groupAsg = must(await tA.rpc('assign_exam', { p_exam_id: groupId, p_class_id: classA.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 8 }), 'assign group');
+  const sGroup = await join('Cụm');
+  const runs = [];
+  for (let n = 0; n < 8; n++) {
+    const a = must(await sGroup.rpc('start_attempt', { p_assignment_id: groupAsg, p_option_keys: true }), 'start group ' + n);
+    runs.push(a.questions);
+    must(await sGroup.rpc('submit_attempt', { p_attempt_id: a.attempt_id }), 'submit group ' + n);
+  }
+  const textsOf = (qs) => qs.map((q) => q.body.text);
+  check('cụm: câu tham chiếu đứng liền sau câu gốc, đúng thứ tự', runs.every((qs) => {
+    const t = textsOf(qs), at = t.indexOf(groupTexts[2]);
+    return t[at + 1] === groupTexts[3] && t[at + 2] === groupTexts[4];
+  }), JSON.stringify(textsOf(runs[0])));
+  check('cụm: đánh số theo từng phần vẫn nối đúng (Câu 1 của phần trả lời ngắn)', runs.every((qs) => {
+    const t = textsOf(qs);
+    return t[t.indexOf('S1') + 1] === 'Dùng kết quả ở Câu 1.';
+  }));
+  check('cụm: cả cụm vẫn đổi vị trí giữa các lượt', new Set(runs.map((qs) => textsOf(qs).indexOf(groupTexts[2]))).size > 1);
+  check('cụm: thứ tự các phần giữ nguyên', runs.every((qs) => qs.slice(0, 8).every((q) => q.type === 'multiple_choice')));
+  check('cụm: mỗi câu kèm vị trí gốc để đánh lại số tham chiếu',
+    runs.every((qs) => qs.every((q) => textsOf(qs).length === 12 && Number.isInteger(q.position)) && qs.find((q) => q.body.text === groupTexts[2]).position === 3));
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);

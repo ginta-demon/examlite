@@ -1,5 +1,6 @@
 // Trộn đề để in: tạo nhiều mã đề từ cùng một đề, kèm đáp án của từng mã.
 // Module thuần (không phụ thuộc DOM) để kiểm thử bằng Node.
+import { linkedBlocks, relabelFields } from './question-refs.js';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 export const MAX_VARIANTS = 8;
@@ -49,21 +50,34 @@ function prepare(q, rnd, shuffleOptions) {
 }
 
 // Câu chỉ được đảo trong cùng một loại, nên thứ tự các phần của đề được giữ nguyên.
-function orderQuestions(questions, rnd) {
+// Các câu tham chiếu nhau đi thành một cụm. Trả về vị trí gốc của các câu theo thứ tự mới.
+function orderQuestions(originals, rnd) {
+  const block = linkedBlocks(originals);
   const parts = new Map();
-  for (const q of questions) {
-    const type = q.type || 'multiple_choice';
-    if (!parts.has(type)) parts.set(type, []);
-    parts.get(type).push(q);
-  }
-  return [...parts.values()].flatMap((group) => shuffled(group, rnd));
+  originals.forEach((q, i) => {
+    if (!parts.has(q.type)) parts.set(q.type, new Map());
+    const blocks = parts.get(q.type);
+    if (!blocks.has(block[i])) blocks.set(block[i], []);
+    blocks.get(block[i]).push(i);
+  });
+  return [...parts.values()].flatMap((blocks) => shuffled([...blocks.values()], rnd).flat());
 }
 
 export function buildVariants(questions, { count = 1, shuffleQuestions = true, shuffleOptions = true, seed = 1 } = {}) {
   const n = Math.min(MAX_VARIANTS, Math.max(1, Math.trunc(Number(count)) || 1));
   return Array.from({ length: n }, (_, v) => {
     const rnd = seededRandom((Number(seed) || 1) * 1009 + v);
-    const ordered = shuffleQuestions ? orderQuestions(questions, rnd) : questions.slice();
-    return { code: String(101 + v), questions: ordered.map((q) => prepare(q, rnd, shuffleOptions)) };
+    const originals = questions.map((q) => ({ type: q.type || 'multiple_choice', text: q.text || q.questionText || '' }));
+    const order = shuffleQuestions ? orderQuestions(originals, rnd) : originals.map((_, i) => i);
+    const moved = order.some((from, d) => from !== d);
+    const newNumber = [];
+    order.forEach((from, d) => { newNumber[from] = d + 1; });
+    return {
+      code: String(101 + v),
+      questions: order.map((from) => {
+        const q = prepare(questions[from], rnd, shuffleOptions);
+        return moved ? relabelFields(q, from, originals, (i) => newNumber[i]) : q;
+      }),
+    };
   });
 }

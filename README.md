@@ -53,6 +53,7 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - Hình ảnh đề thi đang lưu dạng base64 trong database. Nên chuyển sang Supabase Storage khi dữ liệu lớn lên.
 - Chống gian lận: ghi nhận số lần rời tab và trộn đề theo từng lượt làm; không chặn rời tab, không giám sát camera.
 - Đề in ra có tối đa 8 mã; chưa chấm phiếu trắc nghiệm giấy bằng ảnh.
+- Khi đảo câu, các câu nhắc đến nhau ("ở Câu 23", "Câu 2 đến Câu 4") đi thành một cụm và được đánh lại số. Chỉ nhận diện trong đề bài và với "Câu" viết hoa hoặc "ở/trong/các câu"; cách viết khác (ví dụ "bài trên", "hình ở trên") không được nhận diện, nên hãy tắt đảo câu cho đề kiểu đó.
 - Dữ liệu cũ trên Firebase không được chuyển sang. Đề cần nhập lại bằng chức năng import.
 - Khóa Gemini riêng của giáo viên vẫn lưu trong trình duyệt. Khi bật AI dùng chung, khóa dùng chung nằm trên server (secret `GEMINI_API_KEY`).
 
