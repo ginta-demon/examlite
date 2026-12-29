@@ -1,0 +1,39 @@
+// Nội dung các gói, dùng chung cho trang giới thiệu và hộp "Gói & giá".
+// Hạn mức thật được kiểm tra ở server (migration); các con số ở đây chỉ để hiển thị.
+import { PRO_PRICE_TEXT, CONTACT_URL, SHARED_AI_ENABLED } from './config.js';
+import { escapeHtml } from './ui-helpers.js';
+
+export const FREE_EXAM_LIMIT = 20;
+const FREE_AI_LIMIT = 30;
+const PRO_AI_LIMIT = 300;
+
+export function freeFeatures() {
+  return [
+    `Tối đa ${FREE_EXAM_LIMIT} đề thi (dùng thử không giới hạn 7 ngày đầu)`,
+    'Lớp học, giao đề, chấm tự động trên máy chủ',
+    'Trộn đề và in nhiều mã đề kèm đáp án',
+    'Phổ điểm, xếp hạng, xuất Excel',
+    'Ngân hàng câu hỏi cá nhân',
+    ...(SHARED_AI_ENABLED ? [`AI dùng chung ${FREE_AI_LIMIT} lượt/tháng, hoặc dùng khóa Gemini riêng`] : ['Import bằng AI với khóa Gemini của riêng bạn']),
+  ];
+}
+
+export function proFeatures() {
+  return [
+    'Không giới hạn số đề thi',
+    ...(SHARED_AI_ENABLED ? [`AI dùng chung ${PRO_AI_LIMIT} lượt/tháng`] : []),
+    'Mọi tính năng của gói miễn phí',
+  ];
+}
+
+export function proPriceHtml() {
+  return PRO_PRICE_TEXT ? '<p style="margin:0 0 0.5rem; font-weight:700;">' + escapeHtml(PRO_PRICE_TEXT) + '</p>' : '';
+}
+
+// Nút liên hệ mua gói. Chỉ nhận liên kết https, mailto, tel.
+export function contactHtml(cssClass = 'btn btn-primary') {
+  if (/^(https:|mailto:|tel:)/i.test(CONTACT_URL)) {
+    return '<a class="' + cssClass + '" href="' + escapeHtml(CONTACT_URL) + '" target="_blank" rel="noopener">Liên hệ mua gói Pro</a>';
+  }
+  return '<p class="muted" style="margin:0; font-size:0.85rem;">Liên hệ quản trị viên hệ thống để nhận mã kích hoạt.</p>';
+}

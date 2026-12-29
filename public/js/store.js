@@ -39,6 +39,7 @@ const ERROR_MESSAGES = {
   not_open_yet: 'Đề chưa đến giờ mở.',
   closed: 'Đề đã đóng.',
   no_attempts_left: 'Bạn đã dùng hết số lượt làm bài.',
+  client_outdated: 'Trang đã cũ. Hãy tải lại trang (F5) rồi làm tiếp bài.',
   exam_not_published: 'Đề này chưa được mở.',
   already_submitted: 'Bài làm đã được nộp.',
   deadline_passed: 'Đã hết giờ làm bài.',
@@ -46,7 +47,10 @@ const ERROR_MESSAGES = {
   not_submitted: 'Bài làm chưa được nộp.',
   assignment_not_found: 'Không tìm thấy đề được giao.',
   exam_not_found: 'Không tìm thấy đề thi.',
-  exam_quota_reached: 'Bạn đã dùng hết 3 đề của gói miễn phí. Hãy xóa bớt đề cũ hoặc bấm "Gói & giá" để nâng cấp.',
+  exam_quota_reached: 'Bạn đã đạt giới hạn số đề của gói miễn phí. Hãy xóa bớt đề cũ hoặc bấm "Gói & giá" để nâng cấp.',
+  invalid_license: 'Mã kích hoạt không đúng hoặc đã được dùng.',
+  ai_quota_reached: 'Bạn đã dùng hết lượt AI dùng chung trong tháng này.',
+  not_teacher: 'Tài khoản này không phải tài khoản giáo viên.',
   not_authenticated: 'Phiên đăng nhập đã hết hạn. Hãy tải lại trang.',
   title_required: 'Vui lòng nhập tên đề thi.',
   invalid_manual_scores: 'Điểm chấm không hợp lệ.',
@@ -92,6 +96,29 @@ export async function signUpTeacher(email, password, displayName) {
   if (error) throw error;
   if (!data.session) return { needsConfirmation: true };
   return { uid: data.user.id, email: data.user.email };
+}
+
+// Gửi email đặt lại mật khẩu. Liên kết quay về đúng trang đang mở (phải nằm trong danh sách URL cho phép của Supabase Auth).
+export async function requestPasswordReset(email) {
+  const { error } = await teacher().auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + window.location.pathname,
+  });
+  if (error) throw error;
+}
+
+// Đăng nhập bằng token trong liên kết đặt lại mật khẩu; trả về email của tài khoản.
+export async function completeAuthRedirect(params) {
+  const { data, error } = await teacher().auth.setSession({
+    access_token: params.get('access_token'),
+    refresh_token: params.get('refresh_token'),
+  });
+  if (error) throw error;
+  return data.user?.email || '';
+}
+
+export async function updateTeacherPassword(password) {
+  const { error } = await teacher().auth.updateUser({ password });
+  if (error) throw error;
 }
 
 export async function signOutTeacher() {
@@ -209,6 +236,7 @@ function toDraftExam(row) {
     durationMinutes: row.duration_minutes,
     published: row.is_published,
     shuffleQuestions: row.shuffle_questions,
+    shuffleOptions: row.shuffle_options,
     showSolutionAfterSubmit: row.show_solutions_after_submit,
     showItemResults: row.show_item_results !== false,
     resultVisibility: resultVisibilityOf({ showSolutionAfterSubmit: row.show_solutions_after_submit, showItemResults: row.show_item_results }),
@@ -218,7 +246,7 @@ function toDraftExam(row) {
   };
 }
 
-const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions, show_solutions_after_submit, show_item_results, is_published, created_at, updated_at, questions(id, type, points, position, body, question_keys(answer, explanation, explanation_image))';
+const EXAM_SELECT = 'id, title, description, duration_minutes, shuffle_questions, shuffle_options, show_solutions_after_submit, show_item_results, is_published, created_at, updated_at, questions(id, type, points, position, body, question_keys(answer, explanation, explanation_image))';
 
 export async function listExams() {
   const rows = unwrap(await teacher().from('exams').select(EXAM_SELECT).order('updated_at', { ascending: false }));
@@ -233,7 +261,16 @@ export async function getMyPlan() {
     trialEndsAt: p.trial_ends_at,
     examCount: p.exam_count,
     examLimit: p.exam_limit,
+    isPro: Boolean(p.is_pro),
+    proUntil: p.pro_until,
+    aiUsed: p.ai_used,
+    aiLimit: p.ai_limit,
   };
+}
+
+// Đổi mã kích hoạt Pro. Mã chỉ dùng được một lần (kiểm tra ở server).
+export async function redeemLicense(code) {
+  return unwrap(await teacher().rpc('redeem_license', { p_code: String(code || '') }));
 }
 
 // Token phiên giáo viên, dùng cho AI dùng chung (Edge Function gemini-proxy đọc token này để trừ lượt).
@@ -286,6 +323,7 @@ export async function saveExam(draft) {
     description: draft.description || '',
     durationMinutes: Number(draft.durationMinutes) || 60,
     shuffleQuestions: Boolean(draft.shuffleQuestions),
+    shuffleOptions: Boolean(draft.shuffleOptions),
     showSolutionAfterSubmit: resultVisibilityOf(draft) === 'full',
     showItemResults: resultVisibilityOf(draft) !== 'score',
     isPublished: draft.published !== false,
@@ -318,7 +356,7 @@ export async function assignExam({ examId, classId, opensAt, closesAt, maxAttemp
 
 export async function listAttempts(examId) {
   return unwrap(await teacher().from('attempts')
-    .select('id, student_name, student_info, attempt_no, started_at, submitted_at, score, max_score, tab_switches, exam_assignments!inner(exam_id, classes(name))')
+    .select('id, student_id, student_name, student_info, attempt_no, started_at, submitted_at, score, max_score, tab_switches, exam_assignments!inner(exam_id, classes(name))')
     .eq('exam_assignments.exam_id', examId)
     .order('submitted_at', { ascending: false, nullsFirst: false }));
 }
@@ -365,7 +403,7 @@ export async function listMyAssignments() {
 
 export async function startAttempt(assignmentId) {
   await ensureStudent();
-  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId }));
+  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId, p_option_keys: true }));
 }
 
 export async function saveProgress(attemptId, answers) {

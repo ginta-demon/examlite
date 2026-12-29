@@ -1,35 +1,106 @@
-import { isBackendConfigured, friendlyError } from './store.js';
+import {
+  isBackendConfigured, friendlyError, completeAuthRedirect, updateTeacherPassword, getTeacher, signOutTeacher,
+} from './store.js';
 import { renderStudentPortal } from './student-view.js';
 import { renderAdminPortal } from './admin-view.js';
-import { escapeHtml } from './ui-helpers.js';
+import { renderLanding } from './landing-view.js';
+import { escapeHtml, showToast } from './ui-helpers.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 function getMainContainer() {
   return document.getElementById('app') || document.getElementById('main-content') || document.querySelector('main');
+}
+
+// Liên kết trong email của Supabase Auth trả token hoặc lỗi trong phần hash
+function readAuthRedirect(hash) {
+  const raw = hash.replace(/^#/, '');
+  return /(^|&)(access_token|error_description)=/.test(raw) ? new URLSearchParams(raw) : null;
+}
+
+function renderNewPassword(container, email) {
+  container.innerHTML = `
+    <form id="new-password-form" class="card stack" style="max-width:420px; margin-inline:auto;">
+      <h1 style="margin:0; font-size:1.3rem;">Đặt mật khẩu mới</h1>
+      <p class="muted" style="margin:0;">Tài khoản: <strong>${escapeHtml(email)}</strong></p>
+      <div class="field"><label for="new-password">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+        <input type="password" id="new-password" required minlength="6" autocomplete="new-password"></div>
+      <button type="submit" class="btn btn-primary">Lưu mật khẩu</button>
+      <button type="button" class="btn btn-outline" id="btn-cancel-recovery">Tôi không yêu cầu việc này, đăng xuất</button>
+    </form>`;
+  container.querySelector('#btn-cancel-recovery').addEventListener('click', async () => {
+    await signOutTeacher();
+    await renderAdminPortal(container);
+  });
+  container.querySelector('#new-password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      await updateTeacherPassword(container.querySelector('#new-password').value);
+      showToast('Đã đổi mật khẩu.', 'success');
+      // Địa chỉ đã là #admin nên không có hashchange: vẽ lại trực tiếp
+      await renderAdminPortal(container);
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+      btn.disabled = false;
+    }
+  });
+}
+
+async function handleAuthRedirect(container, params) {
+  // Xóa token khỏi thanh địa chỉ và lịch sử trước khi làm gì khác
+  window.history.replaceState(null, '', window.location.pathname + '#admin');
+  if (params.get('error_description')) {
+    showToast('Liên kết đã hết hạn hoặc không hợp lệ. Hãy yêu cầu gửi lại.', 'error');
+    await renderAdminPortal(container);
+    return;
+  }
+  if (params.get('type') === 'recovery') {
+    // Token trong liên kết chưa được xác minh nên không tin email ghi trong đó:
+    // đang đăng nhập thì luôn hỏi trước khi thay phiên
+    const current = await getTeacher();
+    if (current && !window.confirm('Liên kết đặt lại mật khẩu sẽ thay phiên đăng nhập ' + current.email +
+        '. Chỉ tiếp tục nếu bạn vừa tự yêu cầu đặt lại mật khẩu. Tiếp tục?')) {
+      await renderAdminPortal(container);
+      return;
+    }
+    const email = await completeAuthRedirect(params);
+    renderNewPassword(container, email);
+    return;
+  }
+  // Xác nhận email đăng ký: không tự đăng nhập bằng token trong liên kết
+  showToast('Đã xác nhận email. Hãy đăng nhập.', 'success');
+  await renderAdminPortal(container);
 }
 
 async function handleRoute() {
   const appContainer = getMainContainer();
   if (!appContainer) return;
 
-  const hash = window.location.hash || '#student';
+  const hash = window.location.hash || '#home';
   const navStudent = document.getElementById('nav-student');
   const navAdmin = document.getElementById('nav-admin');
   const isAdminRoute = hash.startsWith('#admin');
+  const isStudentRoute = hash.startsWith('#student') || hash.startsWith('#exam-result');
 
   if (navStudent && navAdmin) {
     navAdmin.classList.toggle('btn-primary', isAdminRoute);
     navAdmin.classList.toggle('btn-outline', !isAdminRoute);
-    navStudent.classList.toggle('btn-primary', !isAdminRoute);
-    navStudent.classList.toggle('btn-outline', isAdminRoute);
+    navStudent.classList.toggle('btn-primary', isStudentRoute);
+    navStudent.classList.toggle('btn-outline', !isStudentRoute);
   }
 
   try {
-    if (isAdminRoute) {
+    const redirect = readAuthRedirect(hash);
+    if (redirect) {
+      await handleAuthRedirect(appContainer, redirect);
+    } else if (isAdminRoute) {
       await renderAdminPortal(appContainer);
-    } else {
+    } else if (isStudentRoute) {
       await renderStudentPortal(appContainer);
+    } else {
+      renderLanding(appContainer);
     }
   } catch (err) {
     console.error('Lỗi khi hiển thị giao diện:', err);

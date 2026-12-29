@@ -356,7 +356,8 @@ export function sanitizeImageUrl(url) {
     trimmed.startsWith('http://') ||
     trimmed.startsWith('blob:')
   ) {
-    return trimmed;
+    // Giá trị này được chèn vào src="...": mã hóa ký tự có thể thoát khỏi thuộc tính
+    return trimmed.replace(/"/g, '%22').replace(/'/g, '%27').replace(/</g, '%3C').replace(/>/g, '%3E');
   }
   return '';
 }

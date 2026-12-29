@@ -23,7 +23,12 @@ import {
   gradeAttempt,
   getExamStats,
   getMyPlan,
+  redeemLicense,
+  requestPasswordReset,
 } from './store.js';
+import { freeFeatures, proFeatures, proPriceHtml, contactHtml } from './plans.js';
+import { summarizeScores, classNamesOf } from './score-stats.js';
+import { openPrintDialog } from './print-exam.js';
 import {
   parseQuizContent,
   parseQuizFile,
@@ -40,7 +45,9 @@ import {
   formatDateTime,
   showToast,
   initFormValidation,
-  enableDialogBackdropClose
+  enableDialogBackdropClose,
+  csvCell,
+  formatAnswerHtml
 } from './ui-helpers.js';
 import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
@@ -49,8 +56,6 @@ import { buildXlsx } from './xlsx-export.js';
 import { resultVisibilityOf, RESULT_VISIBILITY } from './store.js';
 
 const GEMINI_KEY_STORAGE = 'examlite_gemini_api_key_v1';
-// Phải khớp _free_exam_limit() trong supabase/migrations/20260105000000_free_limit_20.sql
-const FREE_EXAM_LIMIT = 20;
 
 // Khóa AI đang dùng: khóa Gemini riêng nếu có; không có thì AI dùng chung (khi đã bật ở config.js)
 function currentAiKey() {
@@ -228,6 +233,8 @@ function renderAdminLogin(container, mode = 'login') {
         </button>
       </form>
 
+      ${isSignup ? '' : '<p style="font-size:0.9rem; text-align:center; margin:0;"><a href="#" id="link-forgot">Quên mật khẩu?</a></p>'}
+
       <p class="muted" style="font-size:0.9rem; text-align:center; margin:0;">
         ${isSignup
           ? 'Đã có tài khoản? <a href="#" id="link-switch-mode">Đăng nhập</a>'
@@ -242,6 +249,22 @@ function renderAdminLogin(container, mode = 'login') {
   container.querySelector('#link-switch-mode').addEventListener('click', (e) => {
     e.preventDefault();
     renderAdminLogin(container, isSignup ? 'login' : 'signup');
+  });
+
+  container.querySelector('#link-forgot')?.addEventListener('click', async (e) => {
+    e.preventDefault();
+    const emailInput = form.email;
+    if (!emailInput.value.trim() || !emailInput.checkValidity()) {
+      showToast('Hãy nhập email vào ô Email rồi bấm "Quên mật khẩu?".', 'info');
+      emailInput.focus();
+      return;
+    }
+    try {
+      await requestPasswordReset(emailInput.value.trim());
+      showToast('Nếu email này có tài khoản, liên kết đặt lại mật khẩu đã được gửi.', 'success');
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+    }
   });
 
   form.addEventListener('submit', async (e) => {
@@ -274,11 +297,13 @@ function renderAdminLogin(container, mode = 'login') {
   });
 }
 
-// Thanh trạng thái gói: "Dùng thử còn N ngày" hoặc "Gói miễn phí: X/3 đề".
+// Thanh trạng thái gói: "Gói Pro đến ...", "Dùng thử còn N ngày" hoặc "Gói miễn phí: X/20 đề".
 function renderPlanBar(plan) {
   if (!plan) return '';
   let label;
-  if (plan.inTrial) {
+  if (plan.isPro) {
+    label = `<strong>Gói Pro</strong> đến ${new Date(plan.proUntil).toLocaleDateString('vi-VN')}`;
+  } else if (plan.inTrial) {
     const msLeft = new Date(plan.trialEndsAt).getTime() - Date.now();
     const daysLeft = Math.max(1, Math.ceil(msLeft / 86400000));
     label = `Dùng thử còn <strong>${daysLeft}</strong> ngày`;
@@ -320,38 +345,34 @@ function renderOnboardingCard({ hasKey, hasClass, hasExam, dismissed }) {
     </div>`;
 }
 
-function openPlansDialog() {
+function openPlansDialog(onRedeemed) {
   const old = document.getElementById('plans-dialog');
   if (old) old.remove();
   const dialog = document.createElement('dialog');
   dialog.id = 'plans-dialog';
   dialog.className = 'modal';
   dialog.style.cssText = 'max-width:620px; width:94%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;';
+  const list = (items) => `<ul style="margin:0 0 0.75rem; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">${items.map((t) => '<li>' + escapeHtml(t) + '</li>').join('')}</ul>`;
   dialog.innerHTML = `
     <div class="stack">
       <h2 style="margin:0; font-size:1.2rem;">Gói &amp; giá</h2>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:0.75rem;">
         <div style="border:1px solid #cbd5e1; border-radius:10px; padding:1rem;">
           <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Miễn phí</h3>
-          <ul style="margin:0; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">
-            <li>Tối đa ${FREE_EXAM_LIMIT} đề thi</li>
-            <li>Dùng thử đầy đủ 7 ngày đầu tiên</li>
-            <li>Sửa các đề đã có không bị giới hạn</li>
-            <li>Ngân hàng câu hỏi cá nhân để dùng lại giữa các đề</li>
-            ${SHARED_AI_ENABLED ? '<li>AI dùng chung (30 lượt/tháng), hoặc dùng khóa Gemini riêng</li>' : ''}
-          </ul>
+          ${list(freeFeatures())}
         </div>
         <div style="border:2px solid #2563eb; border-radius:10px; padding:1rem;">
-          <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Nâng cấp</h3>
-          <ul style="margin:0 0 0.75rem; padding-left:1.1rem; display:grid; gap:0.25rem; font-size:0.92rem;">
-            <li>Không giới hạn số đề thi</li>
-            <li>Ưu tiên hỗ trợ import đề</li>
-            <li>Tính năng mới được dùng sớm</li>
-          </ul>
-          <button type="button" class="btn btn-primary" id="btn-plans-contact">Liên hệ</button>
+          <h3 style="margin:0 0 0.5rem; font-size:1.05rem;">Pro</h3>
+          ${proPriceHtml()}
+          ${list(proFeatures())}
+          ${contactHtml()}
         </div>
       </div>
-      <p class="muted" style="margin:0; font-size:0.85rem;">Chưa có thanh toán trực tuyến. Bấm Liên hệ để được hướng dẫn nâng cấp.</p>
+      <form id="redeem-form" class="row" style="gap:0.5rem; flex-wrap:wrap; align-items:center;">
+        <label for="redeem-code" style="font-weight:600; font-size:0.92rem;">Mã kích hoạt:</label>
+        <input type="text" id="redeem-code" required maxlength="40" autocomplete="off" placeholder="EXL-XXXX-XXXX-XXXX" style="flex:1; min-width:200px; text-transform:uppercase;">
+        <button type="submit" class="btn btn-primary">Kích hoạt</button>
+      </form>
       <div class="row" style="justify-content:flex-end;">
         <button type="button" class="btn btn-outline" id="btn-plans-close">Đóng</button>
       </div>
@@ -360,8 +381,19 @@ function openPlansDialog() {
   enableDialogBackdropClose(dialog);
   dialog.addEventListener('close', () => dialog.remove());
   dialog.querySelector('#btn-plans-close').addEventListener('click', () => dialog.close());
-  dialog.querySelector('#btn-plans-contact').addEventListener('click', () => {
-    showToast('Hiện chưa có thanh toán trực tuyến. Vui lòng liên hệ quản trị viên hệ thống để nâng cấp.', 'info');
+  dialog.querySelector('#redeem-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const plan = await redeemLicense(dialog.querySelector('#redeem-code').value);
+      showToast('Đã kích hoạt gói Pro đến ' + new Date(plan.pro_until).toLocaleDateString('vi-VN') + '.', 'success');
+      dialog.close();
+      onRedeemed?.();
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+      btn.disabled = false;
+    }
   });
   dialog.showModal();
 }
@@ -505,7 +537,7 @@ async function renderAdminDashboard(container, admin) {
   enableDialogBackdropClose(aiDialog);
 
   const planBtn = container.querySelector('#btn-plans');
-  if (planBtn) planBtn.addEventListener('click', openPlansDialog);
+  if (planBtn) planBtn.addEventListener('click', () => openPlansDialog(() => renderAdminDashboard(container, admin)));
 
   // Thẻ hướng dẫn: ẩn/hiện chỉ vẽ lại riêng thẻ; lưu khóa AI vẽ lại cả bảng nên bước 1 tự cập nhật.
   const onboardingSlot = container.querySelector('#onboarding-slot');
@@ -583,6 +615,7 @@ function createEmptyExamDraft() {
     durationMinutes: 60,
     published: true,
     shuffleQuestions: false,
+    shuffleOptions: false,
     resultVisibility: 'full',
     questions: []
   };
@@ -621,6 +654,8 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
             <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" data-assign-exam="${escapeHtml(exam.id)}">📨 Giao cho lớp</button>
               <button type="button" class="btn btn-outline" data-edit-exam="${escapeHtml(exam.id)}">✏️ Sửa / Duyệt câu hỏi</button>
+              <button type="button" class="btn btn-outline" data-print-exam="${escapeHtml(exam.id)}">🖨️ Trộn đề &amp; in</button>
+              <button type="button" class="btn btn-outline" data-copy-exam="${escapeHtml(exam.id)}">📄 Nhân bản</button>
               <button type="button" class="btn btn-outline" data-delete-exam="${escapeHtml(exam.id)}" style="color:#dc2626;">🗑️ Xóa</button>
             </div>
           </div>
@@ -647,6 +682,39 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
     adminState.aiSuggestions = new Map();
         adminState.activeTab = 'editor';
         renderAdminDashboard(rootContainer, admin);
+      }
+    });
+  });
+
+  tabContainer.querySelectorAll('[data-print-exam]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = exams.find((x) => x.id === btn.dataset.printExam);
+      if (!found) return;
+      if (!found.questions?.length) return showToast('Đề chưa có câu hỏi nào để in.', 'info');
+      openPrintDialog(found);
+    });
+  });
+
+  tabContainer.querySelectorAll('[data-copy-exam]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const found = exams.find((x) => x.id === btn.dataset.copyExam);
+      if (!found) return;
+      btn.disabled = true;
+      try {
+        // Bỏ id để server tạo đề và câu hỏi mới; bản sao ở trạng thái nháp
+        await saveExam({
+          ...structuredClone(found),
+          id: '',
+          title: (found.title + ' (bản sao)').slice(0, 200),
+          published: false,
+          questions: found.questions.map((q) => ({ ...structuredClone(q), id: '' })),
+        });
+        showToast('Đã nhân bản đề (bản nháp).', 'success');
+        renderAdminDashboard(rootContainer, admin);
+      } catch (err) {
+        showToast(friendlyError(err), 'error');
+        if (String(err?.message || '').includes('exam_quota_reached')) openPlansDialog(() => renderAdminDashboard(rootContainer, admin));
+        btn.disabled = false;
       }
     });
   });
@@ -798,6 +866,17 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
           <label for="exam-desc">Mô tả / Hướng dẫn làm bài</label>
           <input type="text" id="exam-desc" placeholder="VD: 50 câu (35 trắc nghiệm + 15 điền đáp án), hỗ trợ công thức LaTeX..." value="${escapeHtml(draft.description || '')}">
         </div>
+
+        <div class="row" style="gap:1.25rem; flex-wrap:wrap; font-size:0.92rem;">
+          <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
+            <input type="checkbox" id="exam-shuffle-questions" ${draft.shuffleQuestions ? 'checked' : ''}>
+            <span>Đảo thứ tự câu (trong từng phần) cho mỗi học sinh</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
+            <input type="checkbox" id="exam-shuffle-options" ${draft.shuffleOptions ? 'checked' : ''}>
+            <span>Đảo đáp án A–D (không dùng nếu phương án nhắc đến nhau, ví dụ "Cả A và B"; chữ "Chọn B" trong lời giải vẫn theo đề gốc, trang kết quả có bảng quy đổi)</span>
+          </label>
+        </div>
       </div>
 
       <div class="card stack" style="background:#f8fafc; border:1px dashed #94a3b8;">
@@ -900,9 +979,11 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     const visValue = tabContainer.querySelector('#exam-show-solutions')?.value;
     draft.resultVisibility = RESULT_VISIBILITY.includes(visValue) ? visValue : 'full';
     draft.description = tabContainer.querySelector('#exam-desc').value.trim();
+    draft.shuffleQuestions = tabContainer.querySelector('#exam-shuffle-questions').checked;
+    draft.shuffleOptions = tabContainer.querySelector('#exam-shuffle-options').checked;
   };
 
-  ['#exam-title', '#exam-duration', '#exam-status', '#exam-show-solutions', '#exam-desc'].forEach((sel) => {
+  ['#exam-title', '#exam-duration', '#exam-status', '#exam-show-solutions', '#exam-desc', '#exam-shuffle-questions', '#exam-shuffle-options'].forEach((sel) => {
     tabContainer.querySelector(sel).addEventListener('change', syncHeaderFields);
   });
 
@@ -1096,7 +1177,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       console.error(err);
       showToast(friendlyError(err), 'error');
       // Hết hạn mức đề: mở luôn hộp "Gói & giá" để giáo viên biết cách nâng cấp.
-      if (String(err?.message || '').includes('exam_quota_reached')) openPlansDialog();
+      if (String(err?.message || '').includes('exam_quota_reached')) openPlansDialog(() => showToast('Bấm "Lưu Đề Thi" lần nữa để lưu.', 'info'));
       btn.disabled = false;
       btn.textContent = `💾 Lưu Đề Thi (${draft.questions.length} câu)`;
     }
@@ -1326,10 +1407,10 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
             <div class="row" style="gap:0.4rem; flex-wrap:wrap;">
               ${
                 canCropPdf
-                  ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
+                  ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
                   : ''
               }
-              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${q.sourcePage}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
+              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
               <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
                 🖼️ Tải ảnh
                 <input type="file" class="q-image-upload" accept="image/*" style="display:none;">
@@ -1383,8 +1464,8 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                     .map(
                       (item, sIdx) => `
                       <div class="row" style="gap:0.5rem; align-items:center;">
-                        <strong>${item.key})</strong>
-                        <input type="text" class="q-tf-text" data-sub-idx="${sIdx}" value="${escapeHtml(item.text)}" placeholder="Mệnh đề ${item.key}" style="flex:1;">
+                        <strong>${escapeHtml(item.key)})</strong>
+                        <input type="text" class="q-tf-text" data-sub-idx="${sIdx}" value="${escapeHtml(item.text)}" placeholder="Mệnh đề ${escapeHtml(item.key)}" style="flex:1;">
                         <select class="q-tf-correct" data-sub-idx="${sIdx}" style="width:95px; padding:0.25rem;">
                           <option value="true" ${item.correct ? 'selected' : ''}>Đúng</option>
                           <option value="false" ${!item.correct ? 'selected' : ''}>Sai</option>
@@ -1408,7 +1489,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
               <div class="row" style="gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
                 ${
                   canCropPdf
-                    ? `<button type="button" class="btn btn-outline btn-crop-exp-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình lời giải từ PDF</button>`
+                    ? `<button type="button" class="btn btn-outline btn-crop-exp-pdf" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">✂️ Cắt hình lời giải từ PDF</button>`
                     : ''
                 }
                 <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
@@ -1791,7 +1872,10 @@ function renderClassesTab(tabContainer, classes, rootContainer, admin) {
               <h3 style="margin:0;">${escapeHtml(c.name)}</h3>
               <p class="muted" style="margin:0.25rem 0 0; font-size:0.9rem;">Mã mời: <strong style="font-size:1.1rem; letter-spacing:0.12em; color:#1d4ed8;">${escapeHtml(c.join_code)}</strong></p>
             </div>
-            <button type="button" class="btn btn-outline" data-delete-class="${escapeHtml(c.id)}" style="color:#dc2626;">Xóa lớp</button>
+            <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" data-invite="${escapeHtml(c.join_code)}" data-class-name="${escapeHtml(c.name)}">🔗 Sao chép link mời</button>
+              <button type="button" class="btn btn-outline" data-delete-class="${escapeHtml(c.id)}" style="color:#dc2626;">Xóa lớp</button>
+            </div>
           </div>
           <details data-roster="${escapeHtml(c.id)}">
             <summary style="cursor:pointer; font-weight:600; color:#2563eb;">Danh sách học sinh</summary>
@@ -1812,6 +1896,19 @@ function renderClassesTab(tabContainer, classes, rootContainer, admin) {
     } catch (err) {
       showToast(friendlyError(err), 'error');
     }
+  });
+
+  tabContainer.querySelectorAll('[data-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const link = window.location.origin + window.location.pathname + '#student-join=' + btn.dataset.invite;
+      const message = 'Vào lớp ' + btn.dataset.className + ' trên ExamLite: ' + link + ' (mã lớp ' + btn.dataset.invite + ')';
+      try {
+        await navigator.clipboard.writeText(message);
+        showToast('Đã sao chép lời mời. Dán vào Zalo hoặc nhóm lớp.', 'success');
+      } catch {
+        window.prompt('Sao chép lời mời:', message);
+      }
+    });
   });
 
   tabContainer.querySelectorAll('[data-delete-class]').forEach((btn) => {
@@ -1870,6 +1967,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
           <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
         </div>
       </div>
+      <div id="score-box"></div>
       <div id="stats-box" class="card muted">Đang tính thống kê...</div>
       <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
     </div>
@@ -1910,6 +2008,8 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         </tbody>
       </table></div>` : ''}
     `;
+
+    renderScoreSummary(tabContainer.querySelector('#score-box'), attempts);
 
     const listEl = tabContainer.querySelector('#attempt-list');
     if (!attempts.length) {
@@ -1975,6 +2075,44 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
   });
 }
 
+// Phổ điểm và bảng xếp hạng, lọc được theo lớp
+function renderScoreSummary(box, attempts, className = '') {
+  const s = summarizeScores(attempts, { className });
+  const classNames = classNamesOf(attempts);
+  if (!s.count && !className) {
+    box.innerHTML = '';
+    return;
+  }
+  const peak = Math.max(1, ...s.histogram);
+  const bars = s.histogram.map((n, i) =>
+    `<div class="score-bar" title="${i}–${i + 1} điểm: ${n} học sinh"><span>${n || ''}</span><i style="height:${Math.round(n / peak * 85)}%"></i></div>`).join('');
+  box.innerHTML = `
+    <div class="card stack" id="score-summary">
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
+        <h3 style="margin:0;">Phổ điểm (thang 10)</h3>
+        ${classNames.length > 1 ? `<select id="score-class" aria-label="Lọc theo lớp">
+          <option value="">Tất cả lớp</option>
+          ${classNames.map((c) => `<option value="${escapeHtml(c)}" ${c === className ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+        </select>` : ''}
+      </div>
+      <div class="muted" style="font-size:0.9rem;">
+        Học sinh: <strong>${s.count}</strong> · Trung bình: <strong>${s.mean ?? '—'}</strong> · Trung vị: <strong>${s.median ?? '—'}</strong>
+        · Cao nhất: <strong>${s.max ?? '—'}</strong> · Thấp nhất: <strong>${s.min ?? '—'}</strong>
+        · Đạt từ 5 trở lên: <strong>${s.passRate ?? '—'}${s.passRate === null ? '' : '%'}</strong>
+      </div>
+      <div class="score-chart">${bars}</div>
+      <div class="score-axis">${s.histogram.map((_, i) => `<span>${i}–${i + 1}</span>`).join('')}</div>
+      <details>
+        <summary style="cursor:pointer; font-weight:600; color:#2563eb;">Bảng xếp hạng (lượt cao nhất của mỗi học sinh)</summary>
+        <div style="overflow-x:auto; margin-top:0.5rem;"><table class="math-table">
+          <thead><tr><th>Hạng</th><th>Họ và tên</th><th>Lớp</th><th>Điểm</th><th>Số lượt</th></tr></thead>
+          <tbody>${s.ranking.map((r) => `<tr><td>${r.rank}</td><td style="text-align:left;">${escapeHtml(r.name)}</td><td>${escapeHtml(r.className)}</td><td>${r.score10}</td><td>${r.attempts}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </details>
+    </div>`;
+  box.querySelector('#score-class')?.addEventListener('change', (e) => renderScoreSummary(box, attempts, e.target.value));
+}
+
 async function toggleAttemptDetail(listEl, attemptId) {
   const box = listEl.querySelector('[data-detail-of="' + attemptId + '"]');
   if (box.dataset.open === '1') {
@@ -1998,8 +2136,19 @@ function formatTeacherAnswer(item) {
     if (!ua || typeof ua !== 'object') return '(Bỏ trống)';
     return Object.entries(ua).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ');
   }
-  if (ua === null || ua === undefined || String(ua).trim() === '') return '(Bỏ trống)';
-  return formatRichQuestionHtml(String(ua));
+  const html = formatAnswerHtml(ua).trim();
+  if (!html) return '(Bỏ trống)';
+  if (item.type !== 'multiple_choice' || typeof ua !== 'string') return html;
+  const letter = ua.trim().toUpperCase();
+  if (!/^[A-D]$/.test(letter)) return html;
+  const text = item.body?.options?.['ABCD'.indexOf(letter)];
+  return html + (text ? '. ' + formatRichQuestionHtml(text) : '') + seenLetterHtml(item, letter);
+}
+
+// Đề đảo đáp án: chữ cái học sinh đã thấy cho một phương án gốc
+function seenLetterHtml(item, letter) {
+  const shown = Array.isArray(item.option_keys) ? 'ABCD'[item.option_keys.indexOf(letter)] : '';
+  return shown && shown !== letter ? ' <span class="muted">(học sinh thấy là ' + shown + ')</span>' : '';
 }
 
 function formatTeacherKey(item) {
@@ -2010,12 +2159,18 @@ function formatTeacherKey(item) {
       ? Object.entries(key).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ')
       : '';
   }
-  return formatRichQuestionHtml(String(key ?? ''));
+  return formatRichQuestionHtml(String(key ?? '')) + (item.type === 'multiple_choice' ? seenLetterHtml(item, String(key ?? '')) : '');
 }
 
 function renderAttemptDetail(box, detail, attemptId, listEl) {
   const items = detail.items || [];
   box.dataset.open = '1';
+  // Đề đảo câu: ghi thêm số câu mà học sinh đã thấy để đối chiếu khi phúc khảo
+  const seen = Array.isArray(detail.question_order) ? detail.question_order : [];
+  const seenLabel = (item, idx) => {
+    const pos = seen.indexOf(item.question_id);
+    return pos >= 0 && pos !== idx ? ' <span class="muted" style="font-weight:400;">(học sinh thấy là câu ' + (pos + 1) + ')</span>' : '';
+  };
   box.innerHTML = `
     <div class="stack" style="margin-top:0.75rem; padding-top:0.75rem; border-top:1px solid #e2e8f0;">
       ${items.map((item, idx) => {
@@ -2029,7 +2184,7 @@ function renderAttemptDetail(box, detail, attemptId, listEl) {
         return `
           <div style="padding:0.65rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
             <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
-              <strong>Câu ${idx + 1}</strong>
+              <strong>Câu ${idx + 1}${seenLabel(item, idx)}</strong>
               ${scoreControl}
             </div>
             <div style="margin-top:0.3rem;" class="sub-detail-math">${formatRichQuestionHtml(item.body?.text || '')}</div>
@@ -2080,6 +2235,16 @@ async function downloadXlsx(attempts, stats, examId) {
     a.tab_switches,
   ]);
   const sheets = [{ name: 'Điểm', rows: [header, ...rows] }];
+  const summary = summarizeScores(attempts);
+  if (summary.count) {
+    sheets.push({
+      name: 'Xếp hạng',
+      rows: [
+        ['Hạng', 'Họ tên', 'Lớp', 'Thông tin', 'Điểm (thang 10)', 'Số lượt'],
+        ...summary.ranking.map((r) => [r.rank, r.name, r.className, r.info, r.score10, r.attempts]),
+      ],
+    });
+  }
   if (stats?.questions?.length) {
     sheets.push({
       name: 'Theo câu',
@@ -2191,9 +2356,8 @@ function downloadCsv(attempts, examId) {
     a.max_score ?? '',
     a.tab_switches,
   ]);
-  const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   // BOM giúp Excel hiển thị đúng tiếng Việt
-  const csv = String.fromCharCode(0xfeff) + [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+  const csv = String.fromCharCode(0xfeff) + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;

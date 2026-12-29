@@ -1142,3 +1142,40 @@
   .exam-progress-sidebar.is-open .exam-question-nav { display: grid; }
   .exam-progress-dot { height: 36px; }
 }
+
+/* ---------- Xem trước và in đề ---------- */
+body.printing > :not(#print-root):not(#toast-container) { display: none !important; }
+#print-root { max-width: 820px; margin: 0 auto; padding: 1rem; color: #000; background: #fff; }
+.print-toolbar { display: flex; gap: 0.5rem; justify-content: flex-end; position: sticky; top: 0; background: #fff; padding: 0.5rem 0; }
+.print-variant { margin-bottom: 2rem; line-height: 1.55; }
+.print-variant header { text-align: center; margin-bottom: 1rem; }
+.print-variant h2 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+.print-variant h3 { font-size: 1rem; margin: 1rem 0 0.5rem; }
+.print-question { margin-bottom: 0.8rem; break-inside: avoid; }
+.print-question img { max-width: 70%; max-height: 260px; display: block; margin: 0.4rem auto; }
+.print-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2rem 1.5rem; margin-top: 0.25rem; }
+.print-tf { display: flex; justify-content: space-between; gap: 1rem; }
+.print-tf > span:last-child { white-space: nowrap; }
+.print-essay { height: 8rem; }
+.print-line { margin-top: 0.25rem; }
+@media (max-width: 600px) { .print-options { grid-template-columns: 1fr; } }
+@media print {
+  .print-toolbar, #toast-container { display: none !important; }
+  body { background: #fff; display: block; }
+  #print-root { max-width: none; padding: 0; }
+  .print-variant { break-after: page; margin: 0; }
+  .print-variant:last-child { break-after: auto; }
+}
+
+/* ---------- Phổ điểm ---------- */
+.score-chart { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0.3rem; align-items: end; height: 150px; }
+.score-bar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; font-size: 0.75rem; }
+.score-bar > i { display: block; width: 100%; background: var(--primary); border-radius: 4px 4px 0 0; }
+.score-axis { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0.3rem; font-size: 0.72rem; text-align: center; color: var(--text-muted); }
+
+/* ---------- Trang giới thiệu ---------- */
+.landing-hero { text-align: center; padding: 2rem 1rem; }
+.landing-hero h1 { margin: 0 0 0.6rem; font-size: clamp(1.5rem, 4vw, 2.2rem); line-height: 1.25; }
+.landing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.9rem; }
+.landing-grid h3 { margin: 0 0 0.35rem; font-size: 1.02rem; }
+.landing-grid > .card { margin: 0; }

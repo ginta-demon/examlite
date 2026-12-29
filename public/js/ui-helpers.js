@@ -11,9 +11,52 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+// Thẻ được phép bên trong bảng số liệu. Mọi thuộc tính đều bị bỏ (trừ colspan/rowspan dạng số và src ảnh hợp lệ).
+const TABLE_TAG_RE = /^<(\/?)(table|thead|tbody|tr|th|td|strong|em|b|i|sub|sup|br|img)(?=[\s/>])([^<>]*)>$/i;
+const SAFE_IMG_SRC_RE = /\ssrc\s*=\s*(["'])(data:image\/[a-z0-9+.-]+;base64,[a-z0-9+/=]+|https?:\/\/[^"'<>\s]+)\1/i;
+
+// Escape phần chữ nhưng giữ nguyên các entity đã được escape sẵn (tránh hiện "&amp;lt;").
+function escapeTableText(text) {
+  return text
+    .replace(/&(?!(?:amp|lt|gt|quot|nbsp|#\d{1,6}|#x[0-9a-f]{1,6});)/gi, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function rebuildTableTag(token) {
+  const m = token.match(TABLE_TAG_RE);
+  if (!m) return escapeTableText(token);
+  const closing = m[1];
+  const name = m[2].toLowerCase();
+  const attrs = m[3];
+  if (closing) return name === 'br' || name === 'img' ? '' : '</' + name + '>';
+  if (name === 'table') return '<table class="math-table">';
+  if (name === 'img') {
+    const src = attrs.match(SAFE_IMG_SRC_RE);
+    return src ? '<img src="' + src[2] + '" alt="">' : '';
+  }
+  if (name === 'td' || name === 'th') {
+    const spans = attrs.match(/\b(?:colspan|rowspan)\s*=\s*["']?\d{1,2}["']?/gi) || [];
+    const clean = spans.map((s) => ' ' + s.replace(/\s|["']/g, '').replace('=', '="') + '"').join('');
+    return '<' + name + clean + '>';
+  }
+  return '<' + name + '>';
+}
+
+// Dựng lại bảng số liệu chỉ từ các thẻ cho phép. Nội dung đến từ file import hoặc bài làm của học sinh.
+function sanitizeMathTable(html) {
+  return html
+    .split(/(<[^<>]*>)/)
+    .map((part, i) => (i % 2 ? rebuildTableTag(part) : escapeTableText(part)))
+    .join('');
+}
+
 /**
  * Hiển thị nội dung câu hỏi có hỗ trợ xuống dòng VÀ giữ nguyên bảng số liệu <table class="math-table">...</table>
  * (được tạo từ bộ đọc .docx) nhưng vẫn escape an toàn mọi dấu <, > của bất phương trình Toán học.
+ * Bảng được dựng lại qua danh sách thẻ cho phép, không bao giờ chèn HTML nguyên bản.
  */
 export function formatRichQuestionHtml(rawText) {
   if (!rawText) return '';
@@ -23,7 +66,7 @@ export function formatRichQuestionHtml(rawText) {
     /<table\s+class=["']math-table["']>[\s\S]*?<\/table>/gi,
     (tblHtml) => {
       const token = `@@SAFE_MATH_TABLE_${preservedTables.length}@@`;
-      preservedTables.push(tblHtml);
+      preservedTables.push(sanitizeMathTable(tblHtml));
       return token;
     }
   );
@@ -33,10 +76,24 @@ export function formatRichQuestionHtml(rawText) {
     .replace(/\n/g, '<br>');
 
   preservedTables.forEach((tblHtml, idx) => {
-    text = text.replace(`@@SAFE_MATH_TABLE_${idx}@@`, tblHtml);
+    // Dùng hàm thay thế để "$$" trong công thức không bị diễn giải thành "$"
+    text = text.replace(`@@SAFE_MATH_TABLE_${idx}@@`, () => tblHtml);
   });
 
   return text;
+}
+
+// Câu trả lời của học sinh: chỉ là văn bản (KaTeX vẫn đọc $...$), không dựng bảng hay ảnh.
+export function formatAnswerHtml(value) {
+  const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  return escapeHtml(text).replace(/\n/g, '<br>');
+}
+
+// Ô CSV: chặn công thức Excel (=, +, -, @) do học sinh đặt trong tên hay thông tin lớp.
+export function csvCell(value) {
+  let text = String(value ?? '');
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
 }
 
 /**
