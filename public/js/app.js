@@ -18,15 +18,6 @@ function readAuthRedirect(hash) {
   return /(^|&)(access_token|error_description)=/.test(raw) ? new URLSearchParams(raw) : null;
 }
 
-// Email ghi trong access token (JWT), chỉ dùng để hỏi xác nhận
-function tokenEmail(token) {
-  try {
-    return JSON.parse(atob(String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email || '';
-  } catch {
-    return '';
-  }
-}
-
 function renderNewPassword(container, email) {
   container.innerHTML = `
     <form id="new-password-form" class="card stack" style="max-width:420px; margin-inline:auto;">
@@ -66,11 +57,11 @@ async function handleAuthRedirect(container, params) {
     return;
   }
   if (params.get('type') === 'recovery') {
-    // Liên kết do người khác tạo có thể đổi tài khoản đang đăng nhập: hỏi trước
+    // Token trong liên kết chưa được xác minh nên không tin email ghi trong đó:
+    // đang đăng nhập thì luôn hỏi trước khi thay phiên
     const current = await getTeacher();
-    const linkEmail = tokenEmail(params.get('access_token'));
-    if (current && current.email !== linkEmail &&
-        !window.confirm('Liên kết này đăng nhập tài khoản ' + (linkEmail || 'khác') + ', không phải ' + current.email + '. Tiếp tục?')) {
+    if (current && !window.confirm('Liên kết đặt lại mật khẩu sẽ thay phiên đăng nhập ' + current.email +
+        '. Chỉ tiếp tục nếu bạn vừa tự yêu cầu đặt lại mật khẩu. Tiếp tục?')) {
       await renderAdminPortal(container);
       return;
     }

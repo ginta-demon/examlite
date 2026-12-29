@@ -672,7 +672,8 @@ function renderResultItem(item, idx, showSolutions) {
     (showSolutions && hasExplanation
       ? '<div style="padding:0.75rem;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:0.92rem;line-height:1.6;">' +
           '<strong style="color:#065f46;">💡 Lời giải chi tiết:</strong>' +
-          (item.explanation ? optionLetterNote(item) + '<div style="margin-top:0.25rem;">' + formatRichQuestionHtml(item.explanation) + '</div>' : '') +
+          optionLetterNote(item) +
+          (item.explanation ? '<div style="margin-top:0.25rem;">' + formatRichQuestionHtml(item.explanation) + '</div>' : '') +
           (safeExpImg ? '<div class="question-figure" style="margin-top:0.5rem;"><img src="' + safeExpImg + '" alt="Hình lời giải câu ' + (idx + 1) + '" loading="lazy"></div>' : '') +
         '</div>'
       : '') +

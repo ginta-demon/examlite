@@ -2140,10 +2140,15 @@ function formatTeacherAnswer(item) {
   if (!html) return '(Bỏ trống)';
   if (item.type !== 'multiple_choice' || typeof ua !== 'string') return html;
   const letter = ua.trim().toUpperCase();
+  if (!/^[A-D]$/.test(letter)) return html;
   const text = item.body?.options?.['ABCD'.indexOf(letter)];
+  return html + (text ? '. ' + formatRichQuestionHtml(text) : '') + seenLetterHtml(item, letter);
+}
+
+// Đề đảo đáp án: chữ cái học sinh đã thấy cho một phương án gốc
+function seenLetterHtml(item, letter) {
   const shown = Array.isArray(item.option_keys) ? 'ABCD'[item.option_keys.indexOf(letter)] : '';
-  return html + (text ? '. ' + formatRichQuestionHtml(text) : '') +
-    (shown && shown !== letter ? ' <span class="muted">(học sinh thấy là ' + shown + ')</span>' : '');
+  return shown && shown !== letter ? ' <span class="muted">(học sinh thấy là ' + shown + ')</span>' : '';
 }
 
 function formatTeacherKey(item) {
@@ -2154,7 +2159,7 @@ function formatTeacherKey(item) {
       ? Object.entries(key).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ')
       : '';
   }
-  return formatRichQuestionHtml(String(key ?? ''));
+  return formatRichQuestionHtml(String(key ?? '')) + (item.type === 'multiple_choice' ? seenLetterHtml(item, String(key ?? '')) : '');
 }
 
 function renderAttemptDetail(box, detail, attemptId, listEl) {

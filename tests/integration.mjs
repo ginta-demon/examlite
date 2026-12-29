@@ -387,6 +387,7 @@ async function main() {
     oldView.questions.filter((q) => q.type === 'multiple_choice').every((q) => !q.body.optionKeys && q.body.options[0].startsWith('w')));
   const sNew = await join('Trang mới');
   must(await sNew.rpc('start_attempt', { p_assignment_id: shufAsg, p_option_keys: true }), 'start new client');
+  await expectError('start_attempt không cấp cho người chưa đăng nhập', mk().rpc('start_attempt', { p_assignment_id: shufAsg }), 'permission denied');
   await expectError('trang cũ: không làm tiếp được lượt đã đảo đáp án', sNew.rpc('start_attempt', { p_assignment_id: shufAsg }), 'client_outdated');
 
   // Dọn dẹp dữ liệu thử nghiệm

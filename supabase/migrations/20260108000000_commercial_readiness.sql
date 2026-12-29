@@ -278,6 +278,9 @@ begin
     'questions', v_questions
   );
 end $$;
+-- Hàm tạo lại nên quyền trở về mặc định: thu hồi rồi cấp lại
+revoke execute on function public.start_attempt(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.start_attempt(uuid, boolean) to authenticated;
 
 create or replace function public._shape_result(p_attempt uuid, p_reveal boolean) returns jsonb
 language plpgsql stable set search_path = public, pg_temp as $$
