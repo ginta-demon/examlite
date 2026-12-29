@@ -2,7 +2,7 @@
 
 Giao diện HTML/JS thuần (không cần bước build), backend là **Supabase** (Postgres + Auth + RLS + RPC), triển khai tĩnh trên **Vercel**.
 
-Phiên bản hiện tại: **giai đoạn 1** (lớp học bằng mã mời, giao đề có khung giờ và số lượt làm bài, chấm điểm trên server, thống kê và xuất CSV).
+Phiên bản hiện tại: **1.3.0** (lớp học bằng mã/link mời, giao đề có khung giờ và số lượt, chấm trên server, trộn đề trực tuyến và in nhiều mã đề, phổ điểm và xếp hạng, gói Pro bằng mã kích hoạt).
 
 ## 1. Chạy thử trên máy (miễn phí)
 
@@ -12,7 +12,7 @@ Yêu cầu: Node.js 18+ và Docker Desktop.
 npm install
 npx supabase start        # lần đầu tải các image Docker (vài GB)
 npx supabase db reset     # áp dụng migration
-npm test                  # kiểm thử backend (71 kiểm tra, số hiện tại theo kết quả `npm test`)
+npm test                  # test đơn vị (tests/unit.mjs) và kiểm thử backend (tests/integration.mjs)
 python3 -m http.server 8080 -d public
 ```
 
@@ -25,7 +25,8 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 
 1. Tạo dự án trên [Supabase](https://supabase.com) (gói Free). Chạy **lần lượt tất cả các file** trong `supabase/migrations/` theo thứ tự tên file (không chỉ `20260101000000_init.sql`) trong **SQL Editor**, hoặc dùng CLI: `npx supabase link --project-ref <ref>` rồi `npx supabase db push`.
 2. **Authentication → Providers**: bật **Anonymous sign-ins** (học sinh dùng phiên ẩn danh).
-3. **Authentication → Email**: giáo viên đăng ký bằng email. Nếu bật xác nhận email, giáo viên phải mở email trước khi đăng nhập. Email mặc định của Supabase bị giới hạn số lượng mỗi giờ; có thể cấu hình SMTP (ví dụ Resend, gói miễn phí) khi cần.
+3. **Authentication → URL Configuration**: đặt **Site URL** là địa chỉ trang thật (ví dụ `https://<tên-dự-án>.vercel.app/`) và thêm địa chỉ đó vào **Redirect URLs**. Thiếu bước này thì liên kết "Quên mật khẩu" và xác nhận email sẽ trỏ sai. Nên bật **Leaked password protection** nếu gói đang dùng cho phép.
+   **Authentication → Email**: giáo viên đăng ký bằng email. Nếu bật xác nhận email, giáo viên phải mở email trước khi đăng nhập. Email mặc định của Supabase bị giới hạn số lượng mỗi giờ; có thể cấu hình SMTP (ví dụ Resend, gói miễn phí) khi cần.
 4. Sửa `public/js/config.js` bằng **Project URL** và **anon (publishable) key** của dự án. Không đưa service_role key vào frontend.
 5. Đẩy mã nguồn lên GitHub, import vào Vercel. Không cần build command; `vercel.json` đã trỏ thư mục `public`.
 6. (Tùy chọn) Bật **AI dùng chung** để giáo viên không có khóa Gemini riêng vẫn nhập được đề bằng AI:
@@ -50,7 +51,8 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 
 - Lượt làm bài gắn với phiên ẩn danh của trình duyệt. Xóa dữ liệu trình duyệt hoặc đổi máy sẽ được tính như học sinh mới và có thể làm thêm lượt. Cần tài khoản học sinh để khóa chặt giới hạn lượt (giai đoạn sau).
 - Hình ảnh đề thi đang lưu dạng base64 trong database. Nên chuyển sang Supabase Storage khi dữ liệu lớn lên.
-- Chống gian lận hiện chỉ ghi nhận số lần học sinh rời tab, không chặn.
+- Chống gian lận: ghi nhận số lần rời tab và trộn đề theo từng lượt làm; không chặn rời tab, không giám sát camera.
+- Đề in ra có tối đa 8 mã; chưa chấm phiếu trắc nghiệm giấy bằng ảnh.
 - Dữ liệu cũ trên Firebase không được chuyển sang. Đề cần nhập lại bằng chức năng import.
 - Khóa Gemini riêng của giáo viên vẫn lưu trong trình duyệt. Khi bật AI dùng chung, khóa dùng chung nằm trên server (secret `GEMINI_API_KEY`).
 
@@ -62,16 +64,23 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - AI dùng chung (khi bật): 30 lượt mỗi giáo viên mỗi tháng, đếm bằng `ai_consume()` (hằng số `_ai_monthly_limit()`). Mỗi lần gọi Gemini, kể cả lần thử lại, đều tính một lượt.
 - Ngân hàng câu hỏi: lưu câu từ editor (nút "Lưu vào ngân hàng") và thêm lại vào đề khác. Chỉ chủ sở hữu xem được.
 - Xuất điểm: tab Bài nộp có CSV và Excel (.xlsx, hai sheet: điểm từng bài nộp và tỉ lệ đúng từng câu).
-- Thanh toán chưa được triển khai. Hộp "Gói & giá" chỉ có nút "Liên hệ", chưa có giá.
+- **Gói Pro**: không giới hạn số đề, AI dùng chung 300 lượt/tháng. Chưa có cổng thanh toán; bán bằng mã kích hoạt. Sau khi nhận tiền, chủ hệ thống tạo mã trong **SQL Editor** rồi gửi cho giáo viên:
+  ```sql
+  select public.create_license_code(365, 'ghi chú: người mua, ngày');
+  ```
+  Mã dùng được một lần, thời hạn cộng dồn. Hết hạn thì tài khoản về gói miễn phí, dữ liệu giữ nguyên.
+- Giá và liên hệ: đặt `PRO_PRICE_TEXT` và `CONTACT_URL` (https, mailto hoặc tel) trong `public/js/config.js`. Để trống thì không hiện giá.
+- Trước khi thu phí: rà soát pháp lý `privacy.html` và `terms.html`, chuyển Vercel khỏi gói Hobby (chỉ cho phi thương mại).
 
 ## 6. Cấu trúc thư mục
 
 ```
-public/                 frontend tĩnh (index.html, privacy.html, css, js)
+public/                 frontend tĩnh (index.html, privacy.html, terms.html, css, js)
 public/js/store.js      lớp truy cập dữ liệu (Supabase client + RPC)
 public/js/student-view.js  học sinh: vào lớp, làm bài, kết quả
 public/js/admin-view.js    giáo viên: đề, lớp, giao đề, bài nộp, thống kê
 supabase/migrations/    schema, RLS, hàm chấm điểm và RPC
 supabase/config.toml    cấu hình Supabase local
-tests/integration.mjs   kiểm thử backend (chạy bằng npm test)
+tests/unit.mjs          test các module thuần (lọc HTML, trộn đề, phổ điểm)
+tests/integration.mjs   kiểm thử backend trên Supabase local
 ```

@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cổng Luyện Thi Trực Tuyến - ExamLite</title>
+  <title>ExamLite - Thi trắc nghiệm trực tuyến từ đề Word/PDF</title>
+  <meta name="description" content="Nhập đề Toán từ Word/PDF, giao bài trực tuyến, chấm tự động, trộn nhiều mã đề. Dùng thử 7 ngày." />
 
   <!-- Font chữ chuẩn tiếng Việt & Toán học -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,12 +22,7 @@
 
   <!-- 3. PDF.js: Đọc văn bản, tọa độ ký tự và render trang PDF ra Canvas -->
   <script src="./vendor/pdfjs-3.11.174/pdf.min.js"></script>
-  <script>
-    if (window.pdfjsLib) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        './vendor/pdfjs-3.11.174/pdf.worker.min.js';
-    }
-  </script>
+  <script src="./js/vendor-setup.js"></script>
 
   <!-- Stylesheet chính của dự án -->
   <link rel="stylesheet" href="./css/styles.css" />
@@ -80,12 +76,12 @@
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
-      <a href="#student" class="topbar-brand">
+      <a href="#home" class="topbar-brand">
         <span style="background:#2563eb; color:#fff; padding:0.25rem 0.55rem; border-radius:8px; font-size:0.95rem;">MATH</span>
-        <span>Cổng Luyện Thi Trực Tuyến</span>
+        <span>ExamLite</span>
       </a>
       <nav class="topbar-nav">
-        <span id="app-version-pill" class="mode-pill" style="display:inline-flex; align-items:center; padding:0.32rem 0.55rem; border-radius:999px; border:1px solid #bfdbfe; background:#eff6ff; color:#1e40af; font-size:0.78rem; font-weight:700;">v1.1.23</span>
+        <span id="app-version-pill" class="mode-pill" style="display:inline-flex; align-items:center; padding:0.32rem 0.55rem; border-radius:999px; border:1px solid #bfdbfe; background:#eff6ff; color:#1e40af; font-size:0.78rem; font-weight:700;">v1.3.0</span>
         <a href="#student" id="nav-student" class="btn btn-outline">🎓 Học sinh làm bài</a>
         <a href="#admin" id="nav-admin" class="btn btn-outline">⚙️ Quản trị đề thi</a>
       </nav>
@@ -95,7 +91,8 @@
   <main id="app" class="container" style="max-width:1180px; margin:1.5rem auto; padding:0 1rem;"></main>
 
   <footer style="max-width:1180px; margin:0 auto 2rem; padding:0 1rem; font-size:0.85rem; color:#64748b; text-align:center;">
-    <a href="./privacy.html" style="color:#2563eb;">Chính sách bảo mật</a>
+    <a href="./privacy.html" style="color:#2563eb;">Chính sách bảo mật</a> ·
+    <a href="./terms.html" style="color:#2563eb;">Điều khoản sử dụng</a>
     <div style="margin-top:0.75rem;"><button type="button" id="btn-back-to-top" class="btn btn-outline">⬆ Lên đầu trang</button></div>
   </footer>
 

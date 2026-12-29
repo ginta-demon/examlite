@@ -1,0 +1,126 @@
+// Xem trước và in đề (hoặc lưu PDF bằng hộp thoại in của trình duyệt). Công thức hiển thị bằng KaTeX.
+import { buildVariants, MAX_VARIANTS } from './print-variants.js';
+import { sanitizeImageUrl } from './parser.js';
+import { escapeHtml, formatRichQuestionHtml, renderMath, enableDialogBackdropClose } from './ui-helpers.js';
+
+const PART_TITLES = {
+  multiple_choice: 'Trắc nghiệm nhiều phương án lựa chọn',
+  true_false: 'Trắc nghiệm đúng sai',
+  short_answer: 'Trả lời ngắn',
+  essay: 'Tự luận',
+};
+const ROMAN = ['I', 'II', 'III', 'IV'];
+
+function questionHtml(q, number) {
+  const img = sanitizeImageUrl(q.imageUrl);
+  let body = '';
+  if (q.type === 'multiple_choice') {
+    body = '<div class="print-options">' + q.options.map((o, i) =>
+      '<div><strong>' + 'ABCD'[i] + '.</strong> ' + formatRichQuestionHtml(o) + '</div>').join('') + '</div>';
+  } else if (q.type === 'true_false') {
+    body = q.subItems.map((s) =>
+      '<div class="print-tf"><span><strong>' + escapeHtml(s.key) + ')</strong> ' + formatRichQuestionHtml(s.text) + '</span><span>Đ ☐&nbsp; S ☐</span></div>').join('');
+  } else if (q.type === 'short_answer') {
+    body = '<div class="print-line">Đáp số: ..............................</div>';
+  } else {
+    body = '<div class="print-essay"></div>';
+  }
+  return '<div class="print-question"><div><strong>Câu ' + number + '.</strong> ' + formatRichQuestionHtml(q.text) + '</div>' +
+    (img ? '<img src="' + img + '" alt="Hình câu ' + number + '">' : '') + body + '</div>';
+}
+
+function variantHtml(variant, meta, partIndex) {
+  let lastType = null;
+  const questions = variant.questions.map((q, i) => {
+    let heading = '';
+    if (q.type !== lastType) {
+      lastType = q.type;
+      heading = '<h3>PHẦN ' + ROMAN[partIndex.get(q.type)] + '. ' + (PART_TITLES[q.type] || '') + '</h3>';
+    }
+    return heading + questionHtml(q, i + 1);
+  }).join('');
+  return '<section class="print-variant">' +
+    '<header><h2>' + escapeHtml(meta.title) + '</h2>' +
+    '<div>Thời gian: ' + Number(meta.durationMinutes) + ' phút · <strong>Mã đề ' + variant.code + '</strong></div>' +
+    '<div>Họ và tên: ................................................ Lớp: ....................</div></header>' +
+    questions + '</section>';
+}
+
+function answerKeyHtml(variants, title) {
+  const rows = variants[0].questions.map((_, i) =>
+    '<tr><td>' + (i + 1) + '</td>' + variants.map((v) => {
+      const q = v.questions[i];
+      return '<td>' + (q.type === 'essay' ? 'Tự luận' : formatRichQuestionHtml(q.answer)) + '</td>';
+    }).join('') + '</tr>').join('');
+  return '<section class="print-variant"><h2>Đáp án: ' + escapeHtml(title) + '</h2>' +
+    '<table class="math-table"><thead><tr><th>Câu</th>' + variants.map((v) => '<th>Mã ' + v.code + '</th>').join('') +
+    '</tr></thead><tbody>' + rows + '</tbody></table></section>';
+}
+
+export function renderPrintHtml(variants, meta, includeKey) {
+  const partIndex = new Map();
+  for (const q of variants[0].questions) if (!partIndex.has(q.type)) partIndex.set(q.type, partIndex.size);
+  return variants.map((v) => variantHtml(v, meta, partIndex)).join('') +
+    (includeKey ? answerKeyHtml(variants, meta.title) : '');
+}
+
+function showPreview(html) {
+  document.getElementById('print-root')?.remove();
+  const root = document.createElement('div');
+  root.id = 'print-root';
+  root.innerHTML = '<div class="print-toolbar"><button type="button" class="btn btn-primary" id="btn-do-print">🖨️ In / Lưu PDF</button>' +
+    '<button type="button" class="btn btn-outline" id="btn-close-print">Đóng xem trước</button></div>' + html;
+  document.body.appendChild(root);
+  document.body.classList.add('printing');
+  renderMath(root);
+  const close = () => {
+    root.remove();
+    document.body.classList.remove('printing');
+    window.removeEventListener('hashchange', close);
+  };
+  root.querySelector('#btn-do-print').addEventListener('click', () => window.print());
+  root.querySelector('#btn-close-print').addEventListener('click', close);
+  window.addEventListener('hashchange', close);
+  window.scrollTo(0, 0);
+}
+
+export function openPrintDialog(exam) {
+  document.getElementById('print-dialog')?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'print-dialog';
+  dialog.className = 'modal';
+  dialog.style.cssText = 'max-width:460px; width:94%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;';
+  dialog.innerHTML = `
+    <form class="stack" id="print-form">
+      <h2 style="margin:0; font-size:1.15rem;">In đề: ${escapeHtml(exam.title)}</h2>
+      <div class="field"><label for="print-count">Số mã đề (1–${MAX_VARIANTS})</label>
+        <input type="number" id="print-count" min="1" max="${MAX_VARIANTS}" value="4" required></div>
+      <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-q" checked> Đảo thứ tự câu trong từng phần</label>
+      <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-o" checked> Đảo đáp án A–D</label>
+      <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-key" checked> Kèm bảng đáp án (trang cuối)</label>
+      <div class="row-between">
+        <button type="button" class="btn btn-outline" id="print-cancel">Hủy</button>
+        <button type="submit" class="btn btn-primary">Xem trước</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dialog);
+  enableDialogBackdropClose(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#print-cancel').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#print-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    // Seed theo nội dung đề: in lại cùng tùy chọn sẽ ra đúng các mã đề cũ.
+    const seed = [...String(exam.id || exam.title)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 100000;
+    const variants = buildVariants(exam.questions || [], {
+      count: dialog.querySelector('#print-count').value,
+      shuffleQuestions: dialog.querySelector('#print-shuffle-q').checked,
+      shuffleOptions: dialog.querySelector('#print-shuffle-o').checked,
+      seed: seed + 1,
+    });
+    const html = renderPrintHtml(variants, { title: exam.title, durationMinutes: exam.durationMinutes || 60 },
+      dialog.querySelector('#print-key').checked);
+    dialog.close();
+    showPreview(html);
+  });
+  dialog.showModal();
+}

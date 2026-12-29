@@ -261,6 +261,68 @@ async function main() {
   const restored = must(await s1.rpc('get_result', { p_attempt_id: st1.attempt_id }), 'get_result restored');
   check('khôi phục chế độ đầy đủ: học sinh thấy lại đáp án', restored.items.length === 4 && restored.items.every((i) => i.answer_key !== undefined));
 
+  // ---------- Gói Pro bằng mã kích hoạt ----------
+  // tR: hết dùng thử và đã đủ 20 đề (mục 1c)
+  await expectError('pro: giáo viên không tự tạo được mã', tR.rpc('create_license_code', { p_days: 30, p_note: 'x' }), 'permission denied');
+  await expectError('pro: giáo viên không đọc được bảng license_codes', tR.from('license_codes').select('code'), 'permission denied');
+  await expectError('pro: giáo viên không tự đặt được pro_until', tR.from('teachers').update({ pro_until: new Date(Date.now() + 86400_000).toISOString() }).eq('id', uidR).select(), 'permission denied');
+  await expectError('pro: mã không tồn tại bị từ chối', tR.rpc('redeem_license', { p_code: 'EXL-AAAA-AAAA-AAAA' }), 'invalid_license');
+  await expectError('pro: học sinh không đổi được mã', s1.rpc('redeem_license', { p_code: 'EXL-AAAA-AAAA-AAAA' }), 'not_teacher');
+  const code = must(await admin.rpc('create_license_code', { p_days: 30, p_note: 'test ' + stamp }), 'create code');
+  check('pro: mã có dạng EXL-XXXX-XXXX-XXXX', /^EXL(-[A-Z2-9]{4}){3}$/.test(code), code);
+  // Đổi song song bằng hai giáo viên: đúng một người thành công. Nhập chữ thường, không gạch nối vẫn nhận.
+  const typed = code.toLowerCase().replace(/-/g, ' ');
+  const race = await Promise.all([tR.rpc('redeem_license', { p_code: typed }), tQ.rpc('redeem_license', { p_code: code })]);
+  check('pro: một mã chỉ đổi được một lần dù gọi song song',
+    race.filter((r) => !r.error).length === 1 && race.filter((r) => r.error?.message.includes('invalid_license')).length === 1,
+    JSON.stringify(race.map((r) => r.error?.message ?? 'ok')));
+  const winner = race[0].error ? tQ : tR;
+  const proPlan = must(await winner.rpc('my_plan'), 'my_plan pro');
+  const daysLeft = (Date.parse(proPlan.pro_until) - Date.now()) / 86400_000;
+  check('pro: my_plan báo is_pro, còn khoảng 30 ngày, AI 300 lượt', proPlan.is_pro === true && daysLeft > 29.9 && daysLeft <= 30 && proPlan.ai_limit === 300, JSON.stringify(proPlan));
+  const code2 = must(await admin.rpc('create_license_code', { p_days: 30, p_note: 'gia hạn' }), 'create code 2');
+  const extended = must(await winner.rpc('redeem_license', { p_code: code2 }), 'redeem 2');
+  check('pro: đổi mã lần nữa thì cộng dồn thời hạn', (Date.parse(extended.pro_until) - Date.now()) / 86400_000 > 59.9, extended.pro_until);
+  // Pro bỏ qua hạn mức đề; hết hạn thì quay về gói miễn phí và không mất dữ liệu
+  must(await admin.from('teachers').update({ pro_until: new Date(Date.now() + 86400_000).toISOString() }).eq('id', uidR), 'pro R');
+  must(await tR.rpc('save_exam', { p_exam: { title: 'Đề thứ 21 khi Pro', questions: [] } }), 'pro vượt hạn mức');
+  must(await admin.from('teachers').update({ pro_until: past }).eq('id', uidR), 'pro R hết hạn');
+  await expectError('pro: hết hạn thì bị chặn tạo đề mới', tR.rpc('save_exam', { p_exam: { title: 'Đề thứ 22', questions: [] } }), 'exam_quota_reached');
+  check('pro: hết hạn không mất đề đã có', must(await tR.from('exams').select('id'), 'exams R after').length === 21);
+  must(await admin.from('teachers').update({ pro_until: new Date(Date.now() + 86400_000).toISOString() }).eq('id', uidQ), 'pro Q');
+  check('pro: AI dùng chung tăng lên 300 lượt sau khi nâng cấp', must(await tQ.rpc('ai_consume'), 'ai pro').used === 31);
+
+  // ---------- Đảo đáp án và đảo câu theo phần ----------
+  const mc = (i) => ({ type: 'multiple_choice', points: 1, body: { text: 'Câu MC ' + i, options: ['w' + i, 'x' + i, 'y' + i, 'z' + i] }, answer: 'C' });
+  const shufId = must(await tA.rpc('save_exam', { p_exam: {
+    title: 'Đề đảo ' + stamp, durationMinutes: 30, isPublished: true, shuffleOptions: true, shuffleQuestions: true, showSolutionAfterSubmit: true,
+    questions: [...Array.from({ length: 12 }, (_, i) => mc(i)),
+      { type: 'short_answer', points: 1, body: { text: 'SA 1' }, answer: '1' },
+      { type: 'short_answer', points: 1, body: { text: 'SA 2' }, answer: '2' }],
+  } }), 'save shuffle');
+  const shufAsg = must(await tA.rpc('assign_exam', { p_exam_id: shufId, p_class_id: classA.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 1 }), 'assign shuffle');
+  const sh = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg }), 'start shuffle');
+  const shMc = sh.questions.filter((q) => q.type === 'multiple_choice');
+  check('đảo: mỗi câu trắc nghiệm có optionKeys là hoán vị A-D',
+    shMc.length === 12 && shMc.every((q) => [...q.body.optionKeys].sort().join('') === 'ABCD'));
+  check('đảo: phương án đi đúng theo optionKeys', shMc.every((q) => {
+    const i = q.body.text.split(' ').pop();
+    return q.body.optionKeys.every((k, pos) => q.body.options[pos] === 'wxyz'['ABCD'.indexOf(k)] + i);
+  }));
+  check('đảo: các câu có hoán vị riêng (không dùng chung một hoán vị)', new Set(shMc.map((q) => q.body.optionKeys.join(''))).size > 1);
+  check('đảo: câu được đảo trong từng phần, trắc nghiệm vẫn đứng trước điền đáp số',
+    sh.questions.slice(0, 12).every((q) => q.type === 'multiple_choice') && sh.questions.slice(12).every((q) => q.type === 'short_answer'));
+  check('đảo: đề gửi học sinh không chứa đáp án', !JSON.stringify(sh).includes('"answer"'));
+  const again = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg }), 'resume shuffle');
+  check('đảo: tải lại trang giữ nguyên thứ tự câu và phương án', JSON.stringify(again.questions) === JSON.stringify(sh.questions));
+  // Học sinh bấm vào phương án có nội dung đúng (y_i, khóa gốc C) ở bất kỳ vị trí nào
+  const picks = Object.fromEntries(shMc.map((q) => [q.id, q.body.optionKeys[q.body.options.findIndex((o) => o.startsWith('y'))]]));
+  must(await s1.rpc('save_progress', { p_attempt_id: sh.attempt_id, p_answers: picks }), 'save shuffle');
+  const shRes = must(await s1.rpc('submit_attempt', { p_attempt_id: sh.attempt_id }), 'submit shuffle');
+  check('đảo: chấm đúng theo nội dung học sinh chọn (12/14)', shRes.score === 12 && shRes.max_score === 14, JSON.stringify({ s: shRes.score, m: shRes.max_score }));
+  check('đảo: kết quả trả option_keys đúng thứ tự đã hiển thị',
+    shRes.items.filter((i) => i.type === 'multiple_choice').every((i) => JSON.stringify(i.option_keys) === JSON.stringify(shMc.find((q) => q.id === i.question_id).body.optionKeys)));
+
   // ---------- Giáo viên B: không được đụng vào dữ liệu của A ----------
   const tB = mk();
   must(await tB.auth.signUp({ email: 'tb' + stamp + '@example.test', password: PW }), 'signup B');

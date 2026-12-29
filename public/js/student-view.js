@@ -75,7 +75,9 @@ export async function renderStudentPortal(container) {
     return;
   }
   stopRun();
-  await renderHome(container);
+  // Link mời của giáo viên: điền sẵn mã lớp
+  const invite = hash.match(/^#student-join=([A-Za-z0-9]{4,12})$/);
+  await renderHome(container, invite ? invite[1].toUpperCase() : '');
 }
 
 /* ==================== TRANG CHỦ: DANH SÁCH ĐỀ & VÀO LỚP ==================== */
@@ -119,13 +121,13 @@ function renderAssignmentCard(a) {
   '</div>';
 }
 
-function joinFormHtml(profile) {
+function joinFormHtml(profile, inviteCode = '') {
   return '<div class="card stack" style="max-width:520px;">' +
     '<h3 style="margin:0;">Vào lớp bằng mã</h3>' +
     '<p class="muted" style="margin:0;font-size:0.9rem;">Nhập mã lớp do giáo viên cung cấp. Bạn có thể vào nhiều lớp.</p>' +
     '<form id="join-class-form" class="stack">' +
       '<div class="field"><label for="join-code">Mã lớp *</label>' +
-        '<input type="text" id="join-code" required maxlength="12" autocomplete="off" style="text-transform:uppercase;" placeholder="VD: K7MQ2XHP"></div>' +
+        '<input type="text" id="join-code" required maxlength="12" autocomplete="off" style="text-transform:uppercase;" placeholder="VD: K7MQ2XHP" value="' + escapeHtml(inviteCode) + '"></div>' +
       '<div class="field"><label for="join-name">Họ và tên học sinh *</label>' +
         '<input type="text" id="join-name" required maxlength="120" value="' + escapeHtml(profile.name || '') + '" placeholder="VD: Nguyễn Văn An"></div>' +
       '<div class="field"><label for="join-info">Lớp / Trường (tùy chọn)</label>' +
@@ -135,7 +137,7 @@ function joinFormHtml(profile) {
   '</div>';
 }
 
-async function renderHome(container) {
+async function renderHome(container, inviteCode = '') {
   container.innerHTML = loadingCard('Đang tải danh sách đề...');
   let items;
   try {
@@ -151,10 +153,12 @@ async function renderHome(container) {
       '<h1 style="margin:0;font-size:1.5rem;color:#ffffff;">Đề thi của tôi</h1>' +
       '<p style="margin:0.4rem 0 0;opacity:0.9;font-size:0.95rem;">Chọn đề được giao để bắt đầu làm bài. Bài làm được lưu tự động.</p>' +
     '</div>' +
+    // Đến từ link mời: đưa ô vào lớp lên đầu
+    (inviteCode ? joinFormHtml(profile, inviteCode) : '') +
     (items.length
       ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1rem;">' + items.map(renderAssignmentCard).join('') + '</div>'
       : '<div class="card muted" style="text-align:center;padding:2rem;">Bạn chưa có đề nào. Hãy nhập mã lớp bên dưới.</div>') +
-    joinFormHtml(profile) +
+    (inviteCode ? '' : joinFormHtml(profile)) +
   '</div>';
 
   container.querySelectorAll('[data-start]').forEach((btn) => {
@@ -179,6 +183,7 @@ async function renderHome(container) {
       const joined = await joinClass(code, name, info);
       saveProfile({ name, info });
       showToast('Đã vào lớp ' + joined.class_name + '!', 'success');
+      if (inviteCode) window.history.replaceState(null, '', window.location.pathname + '#student');
       await renderHome(container);
     } catch (err) {
       showToast(friendlyError(err), 'error');
@@ -263,10 +268,12 @@ function renderQuestionCard(q, idx) {
   let inputHtml = '';
 
   if (q.type === 'multiple_choice') {
+    // Đề đảo đáp án: hiển thị A-D theo vị trí, nhưng giá trị lưu là chữ cái gốc (optionKeys)
+    const optionKeys = Array.isArray(body.optionKeys) ? body.optionKeys : MC_LETTERS;
     inputHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0.65rem;margin-top:0.75rem;">' +
       MC_LETTERS.map((letter, i) =>
         '<label style="display:flex;align-items:flex-start;gap:0.55rem;padding:0.75rem;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;background:#ffffff;">' +
-          '<input type="radio" class="stu-mc" name="q_' + escapeHtml(q.id) + '" data-qid="' + escapeHtml(q.id) + '" value="' + letter + '" style="margin-top:0.25rem;">' +
+          '<input type="radio" class="stu-mc" name="q_' + escapeHtml(q.id) + '" data-qid="' + escapeHtml(q.id) + '" value="' + escapeHtml(optionKeys[i]) + '" style="margin-top:0.25rem;">' +
           '<div><strong>' + letter + '.</strong> ' + formatRichQuestionHtml(body.options?.[i] ?? '') + '</div>' +
         '</label>').join('') + '</div>';
   } else if (q.type === 'true_false') {
@@ -554,6 +561,13 @@ async function showResultPage(container, attemptId) {
   renderResultView(container, result);
 }
 
+// Chữ cái mà học sinh đã thấy trên màn hình cho một phương án gốc (đề đảo đáp án)
+function shownLetter(item, originalLetter) {
+  const keys = Array.isArray(item.option_keys) ? item.option_keys : null;
+  const pos = keys ? keys.indexOf(originalLetter) : -1;
+  return pos >= 0 ? MC_LETTERS[pos] : originalLetter;
+}
+
 function formatUserAnswer(item) {
   const ua = item.user_answer;
   const body = item.body || {};
@@ -562,7 +576,7 @@ function formatUserAnswer(item) {
     const idx = MC_LETTERS.indexOf(letter);
     const text = idx >= 0 ? body.options?.[idx] : '';
     return text
-      ? '<strong>' + escapeHtml(letter) + '.</strong> ' + formatRichQuestionHtml(text)
+      ? '<strong>' + escapeHtml(shownLetter(item, letter)) + '.</strong> ' + formatRichQuestionHtml(text)
       : escapeHtml(letter || '(Bỏ trống)');
   }
   if (item.type === 'true_false') {
@@ -579,7 +593,7 @@ function formatCorrectAnswer(item) {
   if (item.type === 'multiple_choice') {
     const letter = String(key || 'A').trim().toUpperCase();
     const text = body.options?.[MC_LETTERS.indexOf(letter)] || '';
-    return '<strong>' + escapeHtml(letter) + '.</strong> ' + formatRichQuestionHtml(text);
+    return '<strong>' + escapeHtml(shownLetter(item, letter)) + '.</strong> ' + formatRichQuestionHtml(text);
   }
   if (item.type === 'true_false') {
     return (body.subItems || []).map((s) =>
