@@ -19,11 +19,13 @@ declare
   total int;
   -- Chỉ dùng [0-9]: \d còn khớp chữ số full-width, Ả Rập và làm lỗi khi đổi sang int
   num_re constant text := '[0-9]{1,3}(?![0-9])';
-  sep_re constant text := '(?:,|và|VÀ|đến|ĐẾN|tới|-|–|—)';
-  list_end constant text := '(?=\s*$|\s*[].,:;?!)–—-]|\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?![[:alpha:]]))';
-  phrase_re constant text := '(?:^|[^[:alnum:]])((?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|CHO|CÁC|TỪ)\s+(?:câu|CÂU))'
-    || '(?:\s+(?:hỏi|HỎI))?(?:\s+(?:số|SỐ))?(?:\s+(?:từ|TỪ))?\s+' || num_re
-    || '(?:\s*' || sep_re || '\s*(?:(?:[Cc]âu|CÂU)\s+' || num_re || '|' || num_re || list_end || '))*)';
+  -- Số cuối của khoảng: không phải biến như "4x", không phải số thập phân
+  range_end constant text := '\s*(?:đến|ĐẾN|tới|-|–|—)\s*(?:(?:[Cc]âu|CÂU)\s+)?(?:số\s+)?' || num_re || '(?![[:alpha:]]|[.,][0-9])';
+  list_end constant text := '(?=\s*$|\s*(?:[.,](?![0-9])|[].:;?!)–—-])|\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?![[:alpha:]]))';
+  list_item constant text := '\s*(?:,|và|VÀ)\s*(?:(?:[Cc]âu|CÂU)\s+(?:số\s+)?' || num_re || '|(?:số\s+)?' || num_re || list_end || ')';
+  phrase_re constant text := '(?:^|[^[:alnum:]])((?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|[Tt]heo|quả|kiện|lời|[Dd]ùng|dụng|CHO|CÁC|TỪ)\s+(?:câu|CÂU))'
+    || '(?:\s+(?:hỏi|HỎI|số|SỐ|từ|TỪ))*(?:\s*:\s*|\s+)' || num_re
+    || '(?:' || range_end || '|' || list_item || ')*)';
 begin
   select array_agg(q.id order by q.position), array_agg(q.type order by q.position),
          array_agg(normalize(coalesce(q.body ->> 'text', ''), NFC) order by q.position)
@@ -39,7 +41,7 @@ begin
     for phrase in select m[1] from regexp_matches(masked, phrase_re, 'g') as m loop
       prev := null;
       for tok in
-        select regexp_matches(phrase, '(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?\s*(?:(?:[Cc]âu|CÂU)\s+)?([0-9]{1,3})', 'g')
+        select regexp_matches(phrase, '(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?\s*(?:(?:[Cc]âu|CÂU)\s+)?(?:số\s+)?([0-9]{1,3})', 'g')
       loop
         num := tok[2]::int;
         exit when prev is not null and not (num > prev and num <= prev + 10);

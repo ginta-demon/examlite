@@ -13,6 +13,15 @@ export const REF_CASES = [
     'Trả lời từ câu 2 đến câu 4.', 'Dữ kiện cho câu 2 và câu 3.', 'DỮ KIỆN CHO CÂU 2 VÀ CÂU 3', 'Ở Câu 2, 3 và 4 dùng chung hình.',
   ].map((t) => after(t, [0, 1, 1, 1, 4])),
   ...['Vẫn xét hình của câu 2.', 'Dữ kiện như câu 2.', 'Hình vẽ tại câu 2.', 'Xem hình ở câu số 2.'].map((t) => after(t, [0, 1, 2, 1, 4])),
+  // Khoảng số: số cuối được theo sau bởi bất kỳ từ nào
+  ...['Trả lời các câu từ 2 đến 4 ở bên dưới.', 'Trả lời các câu hỏi từ 2 đến 4 bằng cách đọc đoạn sau.', 'Cho các câu từ 2 đến 4 (SGK).',
+    'Các câu 2-4 ở bên dưới dùng chung hình.', 'Trả lời từ câu số 2 đến câu số 4.', 'Các câu từ số 2 đến số 4 dùng chung hình.', 'Cho các câu: 2, 3, 4 sau.',
+  ].map((t) => after(t, [0, 1, 1, 1, 4])),
+  ...['Sử dụng kết quả câu 2 để tính.', 'Dựa vào dữ kiện câu 2 để tính.', 'Tiếp theo câu 2, tính diện tích.'].map((t) => after(t, [0, 1, 2, 1, 4])),
+  after('Trả lời câu 2 và câu 3 bên dưới.', [0, 1, 1, 1, 4]),
+  after('Với dữ kiện ở câu 2, 3,36 lít khí thoát ra', [0, 1, 2, 1, 4]),
+  after('Với dữ kiện ở câu 2, 4.48 lít khí thoát ra', [0, 1, 2, 1, 4]),
+  after('Xét ở câu 2 - 4x + 1 = 0', [0, 1, 2, 1, 4]),
   // Con số đứng sau tham chiếu nhưng không phải số câu
   after('Với hình ở Câu 2, 3 điểm M, N, P', [0, 1, 2, 1, 4]),
   after('Với hình ở Câu 2, 3 đường thẳng song song', [0, 1, 2, 1, 4]),

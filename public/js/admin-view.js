@@ -1199,6 +1199,12 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     tabContainer,
     admin
   );
+
+  // Cập nhật ghi chú cụm câu khi giáo viên sửa đề bài
+  tabContainer.querySelector('#staging-questions-list').addEventListener('input', () => {
+    const note = tabContainer.querySelector('#linked-note');
+    if (note) note.outerHTML = linkedNoteHtml(draft.questions);
+  });
 }
 
 /** Thanh tóm tắt kết quả kiểm tra sau import */
@@ -2167,7 +2173,7 @@ function formatTeacherKey(item) {
 // Các câu nhắc đến nhau sẽ đi cùng nhau khi đảo câu; hiện ra để giáo viên kiểm tra
 function linkedNoteHtml(questions) {
   const groups = describeBlocks(questions.map((q) => ({ type: q.type || 'multiple_choice', text: q.text || q.questionText || '' })));
-  return '<div class="muted" style="font-size:0.85rem;">' + (groups
+  return '<div class="muted" id="linked-note" style="font-size:0.85rem;">' + (groups
     ? 'Khi đảo câu, các câu sau đi thành cụm: <strong>' + escapeHtml(groups) + '</strong>. '
     : 'Không thấy câu nào nhắc đến câu khác. ') +
     'Nếu còn câu dùng chung dữ kiện mà chưa được gom, hãy tắt đảo câu.</div>';

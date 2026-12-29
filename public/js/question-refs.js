@@ -4,16 +4,18 @@
 
 const MAX_SPAN = 10;
 const NUM = '[0-9]{1,3}(?![0-9])';
-const SEPARATOR = '(?:,|và|VÀ|đến|ĐẾN|tới|-|–|—)';
-// Số viết tiếp sau dấu phẩy, "và", "đến" mà không kèm chữ "câu" chỉ được tính khi theo sau là dấu câu hoặc từ nối,
-// để "Câu 3, 4 đường thẳng" không biến số 4 thành số câu
-const LIST_END = '(?=\\s*$|\\s*[.,:;?!)\\]–—-]|\\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?!\\p{L}))';
-// "Câu 23", "ở câu 3", "Câu 2, 3 và 4", "các câu hỏi từ 2 đến 4", "từ Câu 2 đến Câu 4"
+// Sau "đến", "tới", "-" là số cuối của khoảng (không phải biến như "4x", không phải số thập phân)
+const RANGE_END = '\\s*(?:đến|ĐẾN|tới|-|–|—)\\s*(?:(?:[Cc]âu|CÂU)\\s+)?(?:số\\s+)?' + NUM + '(?![\\p{L}]|[.,][0-9])';
+// Số viết tiếp sau dấu phẩy hay "và" mà không kèm chữ "câu" chỉ được tính khi theo sau là dấu câu hoặc từ nối,
+// để "Câu 3, 4 đường thẳng" hay "Câu 2, 3,36 lít" không biến thành số câu
+const LIST_END = '(?=\\s*$|\\s*(?:[.,](?![0-9])|[:;?!)\\]–—-])|\\s+(?:và|đến|tới|để|sau|dưới|trên|này|bên|là|thì|có|dùng|VÀ|ĐẾN)(?!\\p{L}))';
+const LIST_ITEM = '\\s*(?:,|và|VÀ)\\s*(?:(?:[Cc]âu|CÂU)\\s+(?:số\\s+)?' + NUM + '|(?:số\\s+)?' + NUM + LIST_END + ')';
+// "Câu 23", "ở câu 3", "Câu 2, 3 và 4", "các câu hỏi từ 2 đến 4", "kết quả câu 2"
 const PHRASE_RE = new RegExp(
-  '(?<![\\p{L}\\p{N}])(?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|CHO|CÁC|TỪ)\\s+(?:câu|CÂU))' +
-  '(?:\\s+(?:hỏi|HỎI))?(?:\\s+(?:số|SỐ))?(?:\\s+(?:từ|TỪ))?\\s+' + NUM +
-  '(?:\\s*' + SEPARATOR + '\\s*(?:(?:[Cc]âu|CÂU)\\s+' + NUM + '|' + NUM + LIST_END + '))*', 'gu');
-const NUMBER_RE = /(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?(\s*(?:(?:[Cc]âu|CÂU)\s+)?)([0-9]{1,3})/gu;
+  '(?<![\\p{L}\\p{N}])(?:Câu|CÂU|(?:[Ởở]|[Tt]rong|[Cc]ác|[Cc]ủa|[Nn]hư|[Tt]ại|[Tt]ừ|[Cc]ho|[Tt]heo|quả|kiện|lời|[Dd]ùng|dụng|CHO|CÁC|TỪ)\\s+(?:câu|CÂU))' +
+  '(?:\\s+(?:hỏi|HỎI|số|SỐ|từ|TỪ))*(?:\\s*:\\s*|\\s+)' + NUM +
+  '(?:' + RANGE_END + '|' + LIST_ITEM + ')*', 'gu');
+const NUMBER_RE = /(,|và|VÀ|đến|ĐẾN|tới|-|–|—)?(\s*(?:(?:[Cc]âu|CÂU)\s+)?(?:số\s+)?)([0-9]{1,3})/gu;
 const RANGE_SEPARATORS = new Set(['đến', 'ĐẾN', 'tới', '-', '–', '—']);
 // "2 điểm", "0,5 điểm", "4 phương án" là số lượng, không phải số câu
 const MEASURE_RE = /[0-9]+(?:[.,][0-9]+)?\s*(?:điểm|phương án|lựa chọn|phút|%)/giu;

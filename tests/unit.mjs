@@ -160,6 +160,11 @@ test('con số không phải số câu thì giữ nguyên khi đánh lại số'
     ['Câu 1) Tính.\nCâu 2) Vẽ.', 'Câu 1) Tính.\nCâu 2) Vẽ.'],
     ['(xem Câu 2)', '(xem Câu 22)'],
     ['các câu từ 2 đến 4.', 'các câu từ 22 đến 24.'],
+    ['các câu từ 2 đến 4 ở bên dưới', 'các câu từ 22 đến 24 ở bên dưới'],
+    ['các câu 2-4 (SGK)', 'các câu 22-24 (SGK)'],
+    ['từ câu số 2 đến câu số 4', 'từ câu số 22 đến câu số 24'],
+    ['ở câu 2, 3,36 lít khí', 'ở câu 22, 3,36 lít khí'],
+    ['ở câu 2, 4.48 lít', 'ở câu 22, 4.48 lít'],
   ]) assert.equal(relabelText(before, 9, qs, plusTwenty), after);
 });
 
