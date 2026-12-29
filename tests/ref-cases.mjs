@@ -22,7 +22,13 @@ export const REF_CASES = [
   after('Với dữ kiện ở câu 2, 3,36 lít khí thoát ra', [0, 1, 2, 1, 4]),
   after('Với dữ kiện ở câu 2, 4.48 lít khí thoát ra', [0, 1, 2, 1, 4]),
   after('Xét ở câu 2 - 4x + 1 = 0', [0, 1, 2, 1, 4]),
+  // Danh sách số phải được nhận đủ, không đổi một nửa
+  ...['Trả lời câu 2 và 3 ở trên.', 'Sử dụng kết quả câu 2 và 3 ta được', 'Trả lời các câu 2, 3 theo đoạn văn', 'Dùng cho câu 2 và 3 (SGK).',
+    'Trả lời câu 2 và 3\nBiết a = 1', 'Từ câu 2 đến hết câu 4.', 'Từ câu 2 cho đến câu 4.',
+  ].map((t) => after(t, [0, 1, 1, 1, 4])),
   // Con số đứng sau tham chiếu nhưng không phải số câu
+  after('Với dữ kiện ở câu 2, 3.36 lít khí thoát ra', [0, 1, 2, 1, 4]),
+  after('Với dữ kiện ở câu 2 và 3.5 lít khí', [0, 1, 2, 1, 4]),
   after('Với hình ở Câu 2, 3 điểm M, N, P', [0, 1, 2, 1, 4]),
   after('Với hình ở Câu 2, 3 đường thẳng song song', [0, 1, 2, 1, 4]),
   none('Đề gồm các câu 2 điểm và các câu 1 điểm.'),
