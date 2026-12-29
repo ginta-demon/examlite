@@ -46,7 +46,8 @@ import {
   showToast,
   initFormValidation,
   enableDialogBackdropClose,
-  csvCell
+  csvCell,
+  formatAnswerHtml
 } from './ui-helpers.js';
 import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
@@ -873,7 +874,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
           </label>
           <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
             <input type="checkbox" id="exam-shuffle-options" ${draft.shuffleOptions ? 'checked' : ''}>
-            <span>Đảo đáp án A–D (không dùng nếu phương án nhắc đến nhau, ví dụ "Cả A và B")</span>
+            <span>Đảo đáp án A–D (không dùng nếu phương án nhắc đến nhau, ví dụ "Cả A và B"; chữ "Chọn B" trong lời giải vẫn theo đề gốc, trang kết quả có bảng quy đổi)</span>
           </label>
         </div>
       </div>
@@ -1406,10 +1407,10 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
             <div class="row" style="gap:0.4rem; flex-wrap:wrap;">
               ${
                 canCropPdf
-                  ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
+                  ? `<button type="button" class="btn btn-outline btn-crop-pdf" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">✂️ Cắt hình từ PDF</button>`
                   : ''
               }
-              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${q.sourcePage}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
+              ${canCropPdf && q.sourcePage ? `<button type="button" class="btn btn-outline btn-view-page" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">🔍 Xem trang PDF</button>` : ''}
               <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
                 🖼️ Tải ảnh
                 <input type="file" class="q-image-upload" accept="image/*" style="display:none;">
@@ -1463,8 +1464,8 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                     .map(
                       (item, sIdx) => `
                       <div class="row" style="gap:0.5rem; align-items:center;">
-                        <strong>${item.key})</strong>
-                        <input type="text" class="q-tf-text" data-sub-idx="${sIdx}" value="${escapeHtml(item.text)}" placeholder="Mệnh đề ${item.key}" style="flex:1;">
+                        <strong>${escapeHtml(item.key)})</strong>
+                        <input type="text" class="q-tf-text" data-sub-idx="${sIdx}" value="${escapeHtml(item.text)}" placeholder="Mệnh đề ${escapeHtml(item.key)}" style="flex:1;">
                         <select class="q-tf-correct" data-sub-idx="${sIdx}" style="width:95px; padding:0.25rem;">
                           <option value="true" ${item.correct ? 'selected' : ''}>Đúng</option>
                           <option value="false" ${!item.correct ? 'selected' : ''}>Sai</option>
@@ -1488,7 +1489,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
               <div class="row" style="gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
                 ${
                   canCropPdf
-                    ? `<button type="button" class="btn btn-outline btn-crop-exp-pdf" data-page="${q.sourcePage || 1}" style="font-size:0.82rem;">✂️ Cắt hình lời giải từ PDF</button>`
+                    ? `<button type="button" class="btn btn-outline btn-crop-exp-pdf" data-page="${Number(q.sourcePage) || 1}" style="font-size:0.82rem;">✂️ Cắt hình lời giải từ PDF</button>`
                     : ''
                 }
                 <label class="btn btn-outline" style="font-size:0.82rem; cursor:pointer; margin:0;">
@@ -2135,8 +2136,14 @@ function formatTeacherAnswer(item) {
     if (!ua || typeof ua !== 'object') return '(Bỏ trống)';
     return Object.entries(ua).map(([k, v]) => escapeHtml(k) + ': ' + (v ? 'Đúng' : 'Sai')).join(' · ');
   }
-  if (ua === null || ua === undefined || String(ua).trim() === '') return '(Bỏ trống)';
-  return formatRichQuestionHtml(String(ua));
+  const html = formatAnswerHtml(ua).trim();
+  if (!html) return '(Bỏ trống)';
+  if (item.type !== 'multiple_choice' || typeof ua !== 'string') return html;
+  const letter = ua.trim().toUpperCase();
+  const text = item.body?.options?.['ABCD'.indexOf(letter)];
+  const shown = Array.isArray(item.option_keys) ? 'ABCD'[item.option_keys.indexOf(letter)] : '';
+  return html + (text ? '. ' + formatRichQuestionHtml(text) : '') +
+    (shown && shown !== letter ? ' <span class="muted">(học sinh thấy là ' + shown + ')</span>' : '');
 }
 
 function formatTeacherKey(item) {
@@ -2153,6 +2160,12 @@ function formatTeacherKey(item) {
 function renderAttemptDetail(box, detail, attemptId, listEl) {
   const items = detail.items || [];
   box.dataset.open = '1';
+  // Đề đảo câu: ghi thêm số câu mà học sinh đã thấy để đối chiếu khi phúc khảo
+  const seen = Array.isArray(detail.question_order) ? detail.question_order : [];
+  const seenLabel = (item, idx) => {
+    const pos = seen.indexOf(item.question_id);
+    return pos >= 0 && pos !== idx ? ' <span class="muted" style="font-weight:400;">(học sinh thấy là câu ' + (pos + 1) + ')</span>' : '';
+  };
   box.innerHTML = `
     <div class="stack" style="margin-top:0.75rem; padding-top:0.75rem; border-top:1px solid #e2e8f0;">
       ${items.map((item, idx) => {
@@ -2166,7 +2179,7 @@ function renderAttemptDetail(box, detail, attemptId, listEl) {
         return `
           <div style="padding:0.65rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
             <div class="row-between" style="gap:0.5rem; flex-wrap:wrap;">
-              <strong>Câu ${idx + 1}</strong>
+              <strong>Câu ${idx + 1}${seenLabel(item, idx)}</strong>
               ${scoreControl}
             </div>
             <div style="margin-top:0.3rem;" class="sub-detail-math">${formatRichQuestionHtml(item.body?.text || '')}</div>

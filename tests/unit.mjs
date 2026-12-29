@@ -9,7 +9,7 @@ async function load(name) {
   return import('data:text/javascript,' + encodeURIComponent(code));
 }
 
-const { formatRichQuestionHtml, csvCell } = await load('ui-helpers.js');
+const { formatRichQuestionHtml, formatAnswerHtml, csvCell } = await load('ui-helpers.js');
 const { buildVariants } = await load('print-variants.js');
 const { summarizeScores, classNamesOf } = await load('score-stats.js');
 
@@ -40,6 +40,13 @@ test('bảng: thẻ và thuộc tính nguy hiểm không bao giờ thành HTML',
 test('bảng hợp lệ được giữ, $$ và entity không bị hỏng', () => {
   const html = formatRichQuestionHtml('<table class="math-table"><tr><td colspan="2">$$x^2$$ &lt; 1 và a < b</td></tr></table>');
   assert.match(html, /<table class="math-table"><tr><td colspan="2">\$\$x\^2\$\$ &lt; 1 và a &lt; b<\/td>/);
+});
+
+test('câu trả lời của học sinh chỉ là văn bản, kể cả bảng, ảnh và giá trị lạ', () => {
+  const html = formatAnswerHtml('<table class="math-table"><tr><td><img src="https://x/a.png"></td></tr></table>\n$x<1$');
+  assert.deepEqual(html.match(/<[^>]*>/g), ['<br>']);
+  assert.equal(formatAnswerHtml({ toString: 1 }), '{&quot;toString&quot;:1}');
+  assert.equal(formatAnswerHtml(null), '');
 });
 
 test('csvCell chặn công thức và nhân đôi dấu nháy', () => {
@@ -102,4 +109,7 @@ test('phổ điểm: lấy lượt tốt nhất, quy thang 10, đồng hạng, l
   assert.equal(summarizeScores(attempts, { className: '12B' }).count, 2);
   assert.deepEqual(classNamesOf(attempts), ['12A', '12B']);
   assert.equal(summarizeScores([]).mean, null);
+  // Hai học sinh dùng chung một máy (cùng phiên ẩn danh) vẫn là hai dòng
+  const shared = summarizeScores([attempt('pc1', '12A', 18), { ...attempt('pc1', '12A', 8), student_name: 'Bình' }]);
+  assert.deepEqual(shared.ranking.map((r) => [r.name, r.score10]), [['pc1', 9], ['Bình', 4]]);
 });

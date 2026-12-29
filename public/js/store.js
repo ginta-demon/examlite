@@ -39,6 +39,7 @@ const ERROR_MESSAGES = {
   not_open_yet: 'Đề chưa đến giờ mở.',
   closed: 'Đề đã đóng.',
   no_attempts_left: 'Bạn đã dùng hết số lượt làm bài.',
+  client_outdated: 'Trang đã cũ. Hãy tải lại trang (F5) rồi làm tiếp bài.',
   exam_not_published: 'Đề này chưa được mở.',
   already_submitted: 'Bài làm đã được nộp.',
   deadline_passed: 'Đã hết giờ làm bài.',
@@ -402,7 +403,7 @@ export async function listMyAssignments() {
 
 export async function startAttempt(assignmentId) {
   await ensureStudent();
-  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId }));
+  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId, p_option_keys: true }));
 }
 
 export async function saveProgress(attemptId, answers) {

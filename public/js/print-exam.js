@@ -98,6 +98,7 @@ export function openPrintDialog(exam) {
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-q" checked> Đảo thứ tự câu trong từng phần</label>
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-o" checked> Đảo đáp án A–D</label>
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-key" checked> Kèm bảng đáp án (trang cuối)</label>
+      <p class="muted" style="margin:0; font-size:0.85rem;">Tắt đảo đáp án nếu có phương án nhắc đến nhau ("Cả A và B"). Sửa đề (thêm, bớt câu) sẽ làm các mã đề đổi theo, nên hãy in đề và đáp án cùng một lần.</p>
       <div class="row-between">
         <button type="button" class="btn btn-outline" id="print-cancel">Hủy</button>
         <button type="submit" class="btn btn-primary">Xem trước</button>
@@ -109,7 +110,7 @@ export function openPrintDialog(exam) {
   dialog.querySelector('#print-cancel').addEventListener('click', () => dialog.close());
   dialog.querySelector('#print-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    // Seed theo nội dung đề: in lại cùng tùy chọn sẽ ra đúng các mã đề cũ.
+    // Seed theo mã đề thi: in lại đề chưa sửa với cùng tùy chọn sẽ ra đúng các mã đề cũ.
     const seed = [...String(exam.id || exam.title)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 100000;
     const variants = buildVariants(exam.questions || [], {
       count: dialog.querySelector('#print-count').value,

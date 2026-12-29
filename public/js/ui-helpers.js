@@ -83,6 +83,12 @@ export function formatRichQuestionHtml(rawText) {
   return text;
 }
 
+// Câu trả lời của học sinh: chỉ là văn bản (KaTeX vẫn đọc $...$), không dựng bảng hay ảnh.
+export function formatAnswerHtml(value) {
+  const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  return escapeHtml(text).replace(/\n/g, '<br>');
+}
+
 // Ô CSV: chặn công thức Excel (=, +, -, @) do học sinh đặt trong tên hay thông tin lớp.
 export function csvCell(value) {
   let text = String(value ?? '');

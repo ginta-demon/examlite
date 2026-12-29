@@ -14,7 +14,8 @@ export function summarizeScores(attempts, { className = '' } = {}) {
     const max = Number(a.max_score);
     if (!a.submitted_at || !(max > 0)) continue;
     if (className && classOf(a) !== className) continue;
-    const key = a.student_id ? a.student_id + '|' + classOf(a) : [a.student_name, a.student_info, classOf(a)].join('|');
+    // Kèm họ tên: nhiều học sinh có thể dùng chung một máy (chung phiên ẩn danh)
+    const key = JSON.stringify([a.student_id || a.student_info || '', a.student_name || '', classOf(a)]);
     const score10 = round2((Number(a.score) || 0) / max * 10);
     const current = best.get(key);
     if (!current) {

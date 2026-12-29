@@ -301,7 +301,7 @@ async function main() {
       { type: 'short_answer', points: 1, body: { text: 'SA 2' }, answer: '2' }],
   } }), 'save shuffle');
   const shufAsg = must(await tA.rpc('assign_exam', { p_exam_id: shufId, p_class_id: classA.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 1 }), 'assign shuffle');
-  const sh = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg }), 'start shuffle');
+  const sh = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg, p_option_keys: true }), 'start shuffle');
   const shMc = sh.questions.filter((q) => q.type === 'multiple_choice');
   check('đảo: mỗi câu trắc nghiệm có optionKeys là hoán vị A-D',
     shMc.length === 12 && shMc.every((q) => [...q.body.optionKeys].sort().join('') === 'ABCD'));
@@ -313,7 +313,7 @@ async function main() {
   check('đảo: câu được đảo trong từng phần, trắc nghiệm vẫn đứng trước điền đáp số',
     sh.questions.slice(0, 12).every((q) => q.type === 'multiple_choice') && sh.questions.slice(12).every((q) => q.type === 'short_answer'));
   check('đảo: đề gửi học sinh không chứa đáp án', !JSON.stringify(sh).includes('"answer"'));
-  const again = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg }), 'resume shuffle');
+  const again = must(await s1.rpc('start_attempt', { p_assignment_id: shufAsg, p_option_keys: true }), 'resume shuffle');
   check('đảo: tải lại trang giữ nguyên thứ tự câu và phương án', JSON.stringify(again.questions) === JSON.stringify(sh.questions));
   // Học sinh bấm vào phương án có nội dung đúng (y_i, khóa gốc C) ở bất kỳ vị trí nào
   const picks = Object.fromEntries(shMc.map((q) => [q.id, q.body.optionKeys[q.body.options.findIndex((o) => o.startsWith('y'))]]));
@@ -322,6 +322,9 @@ async function main() {
   check('đảo: chấm đúng theo nội dung học sinh chọn (12/14)', shRes.score === 12 && shRes.max_score === 14, JSON.stringify({ s: shRes.score, m: shRes.max_score }));
   check('đảo: kết quả trả option_keys đúng thứ tự đã hiển thị',
     shRes.items.filter((i) => i.type === 'multiple_choice').every((i) => JSON.stringify(i.option_keys) === JSON.stringify(shMc.find((q) => q.id === i.question_id).body.optionKeys)));
+
+  check('đảo: kết quả có thứ tự câu học sinh đã thấy',
+    JSON.stringify(shRes.question_order) === JSON.stringify(sh.questions.map((q) => q.id)));
 
   // ---------- Giáo viên B: không được đụng vào dữ liệu của A ----------
   const tB = mk();
@@ -370,6 +373,21 @@ async function main() {
   // Quyền xem kết quả của chính mình
   const own = must(await s1.rpc('get_result', { p_attempt_id: st1.attempt_id }), 'own result');
   check('học sinh xem lại kết quả của mình (4.5 sau khi chấm lại đúng)', own.score === 4.5, String(own.score));
+
+  // Trang học sinh bản cũ (không gửi p_option_keys) không được nhận đề đảo đáp án, vì sẽ bị chấm sai
+  const join = async (name) => {
+    const s = mk();
+    must(await s.auth.signInAnonymously(), 'anon ' + name);
+    must(await s.rpc('join_class', { p_code: classA.join_code, p_name: name, p_info: '' }), 'join ' + name);
+    return s;
+  };
+  const sOld = await join('Trang cũ');
+  const oldView = must(await sOld.rpc('start_attempt', { p_assignment_id: shufAsg }), 'start old client');
+  check('trang cũ: nhận phương án theo thứ tự gốc',
+    oldView.questions.filter((q) => q.type === 'multiple_choice').every((q) => !q.body.optionKeys && q.body.options[0].startsWith('w')));
+  const sNew = await join('Trang mới');
+  must(await sNew.rpc('start_attempt', { p_assignment_id: shufAsg, p_option_keys: true }), 'start new client');
+  await expectError('trang cũ: không làm tiếp được lượt đã đảo đáp án', sNew.rpc('start_attempt', { p_assignment_id: shufAsg }), 'client_outdated');
 
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);

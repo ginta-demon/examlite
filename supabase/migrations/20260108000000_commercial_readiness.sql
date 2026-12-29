@@ -174,7 +174,10 @@ language sql immutable set search_path = public, pg_temp as $$
 $$;
 revoke execute on function public._permute_body(jsonb, jsonb) from public, anon, authenticated;
 
-create or replace function public.start_attempt(p_assignment_id uuid) returns jsonb
+-- p_option_keys: trình duyệt hiểu body.optionKeys. Trang cũ (mở từ trước khi cập nhật) không gửi tham số này;
+-- khi đó không đảo đáp án, nếu không nó sẽ lưu chữ cái theo vị trí và bị chấm sai.
+drop function public.start_attempt(uuid);
+create function public.start_attempt(p_assignment_id uuid, p_option_keys boolean default false) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   asg public.exam_assignments;
@@ -231,7 +234,7 @@ begin
 
     -- Đảo đáp án: lưu hoán vị A-D cho từng câu trắc nghiệm đủ 4 phương án.
     -- Đáp án học sinh vẫn lưu theo chữ cái gốc nên việc chấm điểm không đổi.
-    if ex.shuffle_options then
+    if ex.shuffle_options and p_option_keys then
       select coalesce(jsonb_object_agg(qu.id, (
                select jsonb_agg(l order by random())
                from unnest(array['A', 'B', 'C', 'D']) as l
@@ -253,6 +256,9 @@ begin
   end if;
 
   select * into cur from public.attempts where id = v_id;
+  if cur.option_order <> '{}'::jsonb and not coalesce(p_option_keys, false) then
+    raise exception 'client_outdated: Hãy tải lại trang (F5) rồi làm tiếp bài.';
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', qu.id, 'type', qu.type, 'points', qu.points,
@@ -304,6 +310,7 @@ begin
     'score', a.score,
     'max_score', a.max_score,
     'submitted_at', a.submitted_at,
+    'question_order', a.question_order,
     'items', out_items
   );
 end $$;

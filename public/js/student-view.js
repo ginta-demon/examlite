@@ -6,7 +6,7 @@ import {
 } from './store.js';
 import { sanitizeImageUrl } from './parser.js';
 import {
-  escapeHtml, formatRichQuestionHtml, renderMath, formatDuration, formatDateTime, showToast,
+  escapeHtml, formatRichQuestionHtml, formatAnswerHtml, renderMath, formatDuration, formatDateTime, showToast,
 } from './ui-helpers.js';
 
 const PROFILE_KEY = 'examlite_student_profile_v2';
@@ -568,23 +568,31 @@ function shownLetter(item, originalLetter) {
   return pos >= 0 ? MC_LETTERS[pos] : originalLetter;
 }
 
+// Lời giải ghi chữ cái theo đề gốc; khi đáp án bị đảo thì kèm bảng quy đổi
+function optionLetterNote(item) {
+  const moved = item.type === 'multiple_choice' && MC_LETTERS.some((l) => shownLetter(item, l) !== l);
+  if (!moved) return '';
+  return '<div class="muted" style="margin-top:0.25rem;font-size:0.82rem;">Đề đã đảo đáp án. Chữ cái trong lời giải theo đề gốc: ' +
+    MC_LETTERS.map((l) => l + ' → ' + escapeHtml(shownLetter(item, l))).join(', ') + ' (chữ bạn thấy).</div>';
+}
+
 function formatUserAnswer(item) {
   const ua = item.user_answer;
   const body = item.body || {};
   if (item.type === 'multiple_choice') {
-    const letter = String(ua || '').trim().toUpperCase();
+    const letter = typeof ua === 'string' ? ua.trim().toUpperCase() : '';
     const idx = MC_LETTERS.indexOf(letter);
     const text = idx >= 0 ? body.options?.[idx] : '';
     return text
       ? '<strong>' + escapeHtml(shownLetter(item, letter)) + '.</strong> ' + formatRichQuestionHtml(text)
-      : escapeHtml(letter || '(Bỏ trống)');
+      : (formatAnswerHtml(ua) || '(Bỏ trống)');
   }
   if (item.type === 'true_false') {
     if (!ua || typeof ua !== 'object') return '(Bỏ trống)';
     return (body.subItems || []).map((s) =>
       escapeHtml(s.key) + ') ' + (ua[s.key] === true ? 'Đúng' : ua[s.key] === false ? 'Sai' : '—')).join(' · ');
   }
-  return ua !== null && ua !== undefined && String(ua).trim() ? formatRichQuestionHtml(String(ua)) : '(Bỏ trống)';
+  return formatAnswerHtml(ua).trim() || '(Bỏ trống)';
 }
 
 function formatCorrectAnswer(item) {
@@ -603,7 +611,10 @@ function formatCorrectAnswer(item) {
 }
 
 function renderResultView(container, result) {
-  const items = Array.isArray(result.items) ? result.items : [];
+  // Hiện theo đúng thứ tự câu học sinh đã làm (đề có đảo câu)
+  const order = Array.isArray(result.question_order) ? result.question_order : [];
+  const rank = (item) => { const i = order.indexOf(item.question_id); return i < 0 ? order.length : i; };
+  const items = (Array.isArray(result.items) ? [...result.items] : []).sort((a, b) => rank(a) - rank(b));
   const showSolutions = items.length > 0 && items[0].answer_key !== undefined;
   const score = Number(result.score) || 0;
   const maxScore = Number(result.max_score) || 0;
@@ -661,7 +672,7 @@ function renderResultItem(item, idx, showSolutions) {
     (showSolutions && hasExplanation
       ? '<div style="padding:0.75rem;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:0.92rem;line-height:1.6;">' +
           '<strong style="color:#065f46;">💡 Lời giải chi tiết:</strong>' +
-          (item.explanation ? '<div style="margin-top:0.25rem;">' + formatRichQuestionHtml(item.explanation) + '</div>' : '') +
+          (item.explanation ? optionLetterNote(item) + '<div style="margin-top:0.25rem;">' + formatRichQuestionHtml(item.explanation) + '</div>' : '') +
           (safeExpImg ? '<div class="question-figure" style="margin-top:0.5rem;"><img src="' + safeExpImg + '" alt="Hình lời giải câu ' + (idx + 1) + '" loading="lazy"></div>' : '') +
         '</div>'
       : '') +
