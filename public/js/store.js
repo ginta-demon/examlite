@@ -4,6 +4,10 @@
 const { createClient } = window.supabase;
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
+// Tài khoản học sinh không dùng email thật; miền .invalid không bao giờ nhận được thư
+const STUDENT_DOMAIN = '@hocsinh.examlite.invalid';
+const studentEmail = (username) => String(username || '').trim().toLowerCase() + STUDENT_DOMAIN;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let teacherClient = null;
@@ -57,6 +61,15 @@ const ERROR_MESSAGES = {
   invalid_answers: 'Dữ liệu bài làm không hợp lệ.',
   answers_too_large: 'Bài làm quá lớn để lưu.',
   question_id_conflict: 'Trùng mã câu hỏi. Hãy tải lại trang rồi thử lại.',
+  invalid_username: 'Tên đăng nhập gồm 3–32 ký tự: chữ không dấu, số, dấu chấm hoặc gạch; bắt đầu bằng chữ hoặc số.',
+  weak_password: 'Mật khẩu cần từ 6 đến 72 ký tự.',
+  username_taken: 'Tên đăng nhập này đã có người dùng. Hãy chọn tên khác.',
+  not_anonymous: 'Bạn đang đăng nhập rồi. Hãy đăng xuất trước khi tạo tài khoản mới.',
+  'Invalid login credentials': 'Sai tên đăng nhập hoặc mật khẩu.',
+  'rate limit': 'Có quá nhiều lượt thử. Hãy đợi ít phút rồi thử lại.',
+  redo_not_allowed: 'Đề này chưa cho phép làm lại câu sai.',
+  not_in_redo: 'Câu này không nằm trong danh sách câu cần sửa.',
+  invalid_reason: 'Lý do không hợp lệ.',
   not_found: 'Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.',
 };
 
@@ -81,6 +94,7 @@ export async function getTeacher() {
 }
 
 export async function signInTeacher(email, password) {
+  if (String(email || '').trim().toLowerCase().endsWith(STUDENT_DOMAIN)) throw new Error('not_teacher');
   const { data, error } = await teacher().auth.signInWithPassword({ email, password });
   if (error) throw error;
   return { uid: data.user.id, email: data.user.email };
@@ -390,6 +404,27 @@ async function ensureStudent() {
   if (!data.session) {
     unwrap(await student().auth.signInAnonymously());
   }
+}
+
+export async function getStudentAccount() {
+  const { data } = await student().auth.getSession();
+  const email = data.session?.user?.email || '';
+  return email.endsWith(STUDENT_DOMAIN) ? { username: email.slice(0, -STUDENT_DOMAIN.length) } : null;
+}
+
+export async function createStudentAccount(username, password) {
+  await ensureStudent();
+  unwrap(await student().rpc('create_student_account', { p_username: username, p_password: password }));
+  // Lấy phiên mới để trình duyệt biết đây không còn là phiên ẩn danh
+  unwrap(await student().auth.refreshSession());
+}
+
+export async function signInStudent(username, password) {
+  unwrap(await student().auth.signInWithPassword({ email: studentEmail(username), password }));
+}
+
+export async function signOutStudent() {
+  await student().auth.signOut({ scope: 'local' });
 }
 
 export async function joinClass(code, name, info) {

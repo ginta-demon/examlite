@@ -504,6 +504,51 @@ async function main() {
   await expectError('phân tích: chưa đăng nhập không gọi được', mk().rpc('item_analysis', { p_exam_id: examI }), 'permission denied');
   await admin.auth.admin.deleteUser(uidI);
 
+  // ---------- Tài khoản học sinh ----------
+  const tS = mk();
+  must(await tS.auth.signUp({ email: 'ts' + stamp + '@example.test', password: PW }), 'signup S teacher');
+  const uidTS = (await tS.auth.getUser()).data.user.id;
+  const sClass = must(await tS.from('classes').insert({ teacher_id: uidTS, name: 'TK 12' }).select().single(), 'class S');
+  const sExam = must(await tS.rpc('save_exam', { p_exam: { title: 'Đề tài khoản ' + stamp, isPublished: true, questions: [
+    { type: 'multiple_choice', points: 1, body: { text: 'Chọn B', options: ['1', '2', '3', '4'] }, answer: 'B' }] } }), 'save S');
+  const sAsg = must(await tS.rpc('assign_exam', { p_exam_id: sExam, p_class_id: sClass.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 3 }), 'assign S');
+  const anonUser = async () => {
+    const c = mk();
+    must(await c.auth.signInAnonymously(), 'anon account');
+    return c;
+  };
+  const dev1 = await anonUser();
+  must(await dev1.rpc('join_class', { p_code: sClass.join_code, p_name: 'Trần Thị B', p_info: '' }), 'join dev1');
+  const a1 = must(await dev1.rpc('start_attempt', { p_assignment_id: sAsg }), 'start dev1');
+  must(await dev1.rpc('submit_attempt', { p_attempt_id: a1.attempt_id }), 'submit dev1');
+  const uname = 'hs.' + stamp;
+  const email = uname + '@hocsinh.examlite.invalid';
+  const uid1 = (await dev1.auth.getUser()).data.user.id;
+
+  await expectError('tài khoản: tên không hợp lệ', dev1.rpc('create_student_account', { p_username: 'a b', p_password: 'matkhau1' }), 'invalid_username');
+  await expectError('tài khoản: tên quá ngắn', dev1.rpc('create_student_account', { p_username: 'ab', p_password: 'matkhau1' }), 'invalid_username');
+  await expectError('tài khoản: mật khẩu ngắn', dev1.rpc('create_student_account', { p_username: uname, p_password: '12345' }), 'weak_password');
+  await expectError('tài khoản: mật khẩu quá dài', dev1.rpc('create_student_account', { p_username: uname, p_password: 'x'.repeat(73) }), 'weak_password');
+  const made = must(await dev1.rpc('create_student_account', { p_username: '  ' + uname.toUpperCase() + ' ', p_password: 'matkhau1' }), 'create account');
+  check('tài khoản: tên được chuẩn hoá chữ thường', made === uname, made);
+  await expectError('tài khoản: phiên đã có tài khoản không tạo thêm', dev1.rpc('create_student_account', { p_username: uname + 'x', p_password: 'matkhau1' }), 'not_anonymous');
+  await expectError('tài khoản: giáo viên không tạo được', tS.rpc('create_student_account', { p_username: uname + 't', p_password: 'matkhau1' }), 'not_anonymous');
+  await expectError('tài khoản: chưa đăng nhập không gọi được', mk().rpc('create_student_account', { p_username: uname + 'z', p_password: 'matkhau1' }), 'permission denied');
+  await expectError('tài khoản: trùng tên', (await anonUser()).rpc('create_student_account', { p_username: uname, p_password: 'matkhau1' }), 'username_taken');
+
+  const dev2 = mk();
+  const login = await dev2.auth.signInWithPassword({ email, password: 'matkhau1' });
+  check('tài khoản: đăng nhập trên máy khác, đúng người', !login.error && login.data.user.id === uid1, login.error?.message);
+  const seen = must(await dev2.rpc('my_assignments'), 'assignments dev2');
+  check('tài khoản: máy khác thấy đề và lượt đã làm', seen.length === 1 && seen[0].attempts_used === 1 && seen[0].last_attempt_id === a1.attempt_id, JSON.stringify(seen));
+  check('tài khoản: máy khác xem được kết quả cũ', !(await dev2.rpc('get_result', { p_attempt_id: a1.attempt_id })).error);
+  check('tài khoản: sai mật khẩu bị từ chối', !!(await mk().auth.signInWithPassword({ email, password: 'sai-mat-khau' })).error);
+  check('tài khoản: không trở thành giáo viên', must(await admin.from('teachers').select('id').eq('id', uid1), 'teacher row S').length === 0);
+  await expectError('tài khoản: học sinh không lưu được đề', dev2.rpc('save_exam', { p_exam: { title: 'x', questions: [] } }), '');
+  check('tài khoản: học sinh không đọc được đáp án', (await dev2.from('question_keys').select('question_id')).data.length === 0);
+  await admin.auth.admin.deleteUser(uid1);
+  await admin.auth.admin.deleteUser(uidTS);
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);
