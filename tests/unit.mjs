@@ -368,3 +368,53 @@ test('bản lưu đáp án chưa gửi: ghi, đọc, xóa, và không làm hỏn
   dropUnsent('a3', broken);
   assert.equal(readUnsent('a3', broken), null);
 });
+
+test('sửa sai: sắp câu theo thứ tự đã làm, đổi số được nhắc, và hiện đúng phương án đã đảo', async () => {
+  const { arrangeResultItems, toDisplayQuestion, contextFor } = await load('question-card.js');
+  const items = [
+    { question_id: 'q1', type: 'multiple_choice', body: { text: 'Cho hàm số f.', options: ['a0', 'b0', 'c0', 'd0'] } },
+    { question_id: 'q2', type: 'multiple_choice', body: { text: 'Câu khác', options: ['a1', 'b1', 'c1', 'd1'] } },
+    { question_id: 'q3', type: 'multiple_choice', body: { text: 'Với hàm số ở Câu 1, chọn đáp án.', options: ['a2', 'b2', 'c2', 'd2'] }, option_keys: ['C', 'A', 'D', 'B'] },
+  ];
+  const arranged = arrangeResultItems({ question_order: ['q2', 'q1', 'q3'], items });
+  assert.deepEqual(arranged.map((i) => i.question_id), ['q2', 'q1', 'q3']);
+  assert.equal(arranged[2].body.text, 'Với hàm số ở Câu 2, chọn đáp án.');
+  const shown = toDisplayQuestion(arranged[2]);
+  assert.equal(shown.id, 'q3');
+  assert.deepEqual(shown.body.options, ['c2', 'a2', 'd2', 'b2']);
+  assert.deepEqual(shown.body.optionKeys, ['C', 'A', 'D', 'B']);
+  assert.deepEqual(toDisplayQuestion(arranged[0]).body.options, ['a1', 'b1', 'c1', 'd1']);
+  // Câu dùng chung dữ kiện: câu đã đúng trong cùng cụm được hiện lại để đọc đề
+  assert.deepEqual(contextFor(items, arranged, 'q3', ['q3']).map((c) => c.number), [2]);
+  assert.deepEqual(contextFor(items, arranged, 'q3', ['q1', 'q3']), []);
+  assert.deepEqual(contextFor(items, arranged, 'q2', ['q2']), []);
+});
+
+test('sửa sai: ô nhắc ở trang kết quả theo số câu còn lại và quyền làm lại', async () => {
+  const { redoBoxHtml } = await load('question-card.js');
+  const items = (fixed) => fixed.map((value, i) => ({ question_id: 'q' + i, fixed: value }));
+  const open = redoBoxHtml('a"1', { allowed: true, items: items([false, true, false]) });
+  assert.ok(open.includes('Làm lại 2 câu sai') && open.includes('href="#redo=a%221"'), open);
+  assert.ok(redoBoxHtml('a1', { allowed: true, items: items([true, true]) }).includes('đã sửa hết 2 câu sai'));
+  assert.equal(redoBoxHtml('a1', { allowed: true, items: [] }), '');
+  const locked = redoBoxHtml('a1', { allowed: false, items: [] });
+  assert.ok(locked.includes('sau khi đề đã đóng') && !locked.includes('#redo='));
+});
+
+test('tài khoản học sinh: kiểm tra tên, mật khẩu và thanh tài khoản không chèn được HTML', async () => {
+  const { checkAccountInput, accountBarHtml } = await load('student-account.js');
+  assert.equal(checkAccountInput('  An.Nguyen ', 'matkhau', 'matkhau'), '');
+  assert.equal(checkAccountInput('an_12-a', '123456'), '');
+  for (const bad of ['ab', 'a b c', 'Ánh', '.an', 'x'.repeat(33), '']) {
+    assert.match(checkAccountInput(bad, '123456'), /Tên đăng nhập/, bad);
+  }
+  assert.match(checkAccountInput('an.nguyen', '12345'), /Mật khẩu cần/);
+  assert.match(checkAccountInput('an.nguyen', 'ầ'.repeat(30)), /Mật khẩu cần/);
+  assert.match(checkAccountInput('an.nguyen', '123456', '123457'), /không khớp/);
+  const signedIn = accountBarHtml({ username: '<img src=x onerror=alert(1)>' });
+  assert.ok(!signedIn.includes('<img'));
+  assert.ok(signedIn.includes('data-account="logout"'));
+  assert.ok(!signedIn.includes('data-account="login"'));
+  const guest = accountBarHtml(null);
+  assert.ok(guest.includes('data-account="login"') && guest.includes('data-account="create"'));
+});

@@ -67,6 +67,7 @@ const ERROR_MESSAGES = {
   not_anonymous: 'Bạn đang đăng nhập rồi. Hãy đăng xuất trước khi tạo tài khoản mới.',
   'Invalid login credentials': 'Sai tên đăng nhập hoặc mật khẩu.',
   'rate limit': 'Có quá nhiều lượt thử. Hãy đợi ít phút rồi thử lại.',
+  'Could not find the function': 'Chức năng này chưa sẵn sàng trên máy chủ. Hãy thử lại sau.',
   redo_not_allowed: 'Đề này chưa cho phép làm lại câu sai.',
   not_in_redo: 'Câu này không nằm trong danh sách câu cần sửa.',
   invalid_reason: 'Lý do không hợp lệ.',

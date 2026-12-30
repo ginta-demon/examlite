@@ -2,17 +2,22 @@
 // Điểm do server chấm. Trình duyệt chỉ hiển thị.
 import {
   joinClass, listMyAssignments, startAttempt, saveProgress,
-  logTabSwitch, submitAttempt, getResult, friendlyError,
+  logTabSwitch, submitAttempt, getResult, friendlyError, getRedo,
+  getStudentAccount, createStudentAccount, signInStudent, signOutStudent,
 } from './store.js';
+import { accountBarHtml, bindAccountBar } from './student-account.js';
+import { renderRedoPage } from './redo-view.js';
 import { sanitizeImageUrl } from './parser.js';
+import {
+  isAnswered, renderQuestionCard, arrangeResultItems, formatUserAnswer, formatCorrectAnswer, explanationHtml, redoBoxHtml,
+} from './question-card.js';
 import { relabelDisplayed } from './question-refs.js';
 import { keepUnsent, readUnsent, dropUnsent } from './answer-backup.js';
 import {
-  escapeHtml, formatRichQuestionHtml, formatAnswerHtml, renderMath, formatDuration, formatDateTime, showToast,
+  escapeHtml, formatRichQuestionHtml, renderMath, formatDuration, formatDateTime, showToast,
 } from './ui-helpers.js';
 
 const PROFILE_KEY = 'examlite_student_profile_v2';
-const MC_LETTERS = ['A', 'B', 'C', 'D'];
 const SAVE_DEBOUNCE_MS = 800;
 const TAB_SWITCH_COOLDOWN_MS = 3000;
 
@@ -39,6 +44,14 @@ function saveProfile(profile) {
   }
 }
 
+function removeProfile() {
+  try {
+    localStorage.removeItem(PROFILE_KEY);
+  } catch {
+    // Trình duyệt chặn lưu trữ thì cũng không có hồ sơ nào để xóa
+  }
+}
+
 function loadingCard(text) {
   return '<div class="card"><p class="muted">' + escapeHtml(text) + '</p></div>';
 }
@@ -49,16 +62,9 @@ function errorCard(message, backHash = '#student') {
     '<div><a class="btn btn-primary" href="' + backHash + '">← Quay lại</a></div></div>';
 }
 
-function isOpenQuestionAnswered(type, value) {
-  if (type === 'true_false') {
-    return value && typeof value === 'object' && Object.keys(value).length > 0;
-  }
-  return value !== undefined && value !== null && String(value).trim() !== '';
-}
-
 function countAnswered() {
   if (!run) return 0;
-  return run.questions.filter((q) => isOpenQuestionAnswered(q.type, run.answers[q.id])).length;
+  return run.questions.filter((q) => isAnswered(q.type, run.answers[q.id])).length;
 }
 
 /* ==================== ĐIỀU HƯỚNG ==================== */
@@ -77,6 +83,11 @@ export async function renderStudentPortal(container) {
     return;
   }
   stopRun();
+  const redoMatch = hash.match(/^#redo=(.+)$/);
+  if (redoMatch) {
+    await renderRedoPage(container, decodeURIComponent(redoMatch[1]));
+    return;
+  }
   // Link mời của giáo viên: điền sẵn mã lớp
   const invite = hash.match(/^#student-join=([A-Za-z0-9]{4,12})$/);
   await renderHome(container, invite ? invite[1].toUpperCase() : '');
@@ -148,6 +159,7 @@ async function renderHome(container, inviteCode = '') {
     container.innerHTML = errorCard(friendlyError(err));
     return;
   }
+  const account = await getStudentAccount().catch(() => null);
   const profile = loadProfile();
 
   container.innerHTML = '<div class="stack">' +
@@ -155,6 +167,7 @@ async function renderHome(container, inviteCode = '') {
       '<h1 style="margin:0;font-size:1.5rem;color:#ffffff;">Đề thi của tôi</h1>' +
       '<p style="margin:0.4rem 0 0;opacity:0.9;font-size:0.95rem;">Chọn đề được giao để bắt đầu làm bài. Bài làm được lưu tự động.</p>' +
     '</div>' +
+    accountBarHtml(account) +
     // Đến từ link mời: đưa ô vào lớp lên đầu
     (inviteCode ? joinFormHtml(profile, inviteCode) : '') +
     (items.length
@@ -163,6 +176,19 @@ async function renderHome(container, inviteCode = '') {
     (inviteCode ? '' : joinFormHtml(profile)) +
   '</div>';
 
+  bindAccountBar(container, {
+    api: { createStudentAccount, signInStudent, signOutStudent, friendlyError },
+    account,
+    hasWork: items.length > 0,
+    onChange: async (action) => {
+      // Máy dùng chung: không để họ tên của người trước lại cho người sau
+      if (action !== 'create') {
+        removeProfile();
+        preloadedResults.clear();
+      }
+      await renderHome(container, inviteCode);
+    },
+  });
   container.querySelectorAll('[data-start]').forEach((btn) => {
     btn.addEventListener('click', () => {
       window.location.hash = 'student-exam=' + encodeURIComponent(btn.dataset.start);
@@ -274,47 +300,6 @@ function relabelTaking(questions) {
   if (!questions.every((q) => Number.isInteger(q.position))) return questions;
   const positions = questions.map((q) => q.position).sort((a, b) => a - b);
   return relabelDisplayed(questions, questions.map((q) => positions.indexOf(q.position)));
-}
-
-function renderQuestionCard(q, idx) {
-  const body = q.body || {};
-  const safeImg = sanitizeImageUrl(body.imageUrl || '');
-  let inputHtml = '';
-
-  if (q.type === 'multiple_choice') {
-    // Đề đảo đáp án: hiển thị A-D theo vị trí, nhưng giá trị lưu là chữ cái gốc (optionKeys)
-    const optionKeys = Array.isArray(body.optionKeys) ? body.optionKeys : MC_LETTERS;
-    inputHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0.65rem;margin-top:0.75rem;">' +
-      MC_LETTERS.map((letter, i) =>
-        '<label style="display:flex;align-items:flex-start;gap:0.55rem;padding:0.75rem;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;background:#ffffff;">' +
-          '<input type="radio" class="stu-mc" name="q_' + escapeHtml(q.id) + '" data-qid="' + escapeHtml(q.id) + '" value="' + escapeHtml(optionKeys[i]) + '" style="margin-top:0.25rem;">' +
-          '<div><strong>' + letter + '.</strong> ' + formatRichQuestionHtml(body.options?.[i] ?? '') + '</div>' +
-        '</label>').join('') + '</div>';
-  } else if (q.type === 'true_false') {
-    const items = Array.isArray(body.subItems) ? body.subItems : [];
-    inputHtml = '<div style="overflow-x:auto;margin-top:0.75rem;"><table class="math-table"><thead><tr>' +
-      '<th style="text-align:left;">Mệnh đề</th><th style="width:80px;">Đúng</th><th style="width:80px;">Sai</th></tr></thead><tbody>' +
-      items.map((it) => {
-        const name = 'tf_' + escapeHtml(q.id) + '_' + escapeHtml(it.key);
-        return '<tr><td style="text-align:left;"><strong>' + escapeHtml(it.key) + ')</strong> ' + formatRichQuestionHtml(it.text || '') + '</td>' +
-          '<td><input type="radio" class="stu-tf" name="' + name + '" data-qid="' + escapeHtml(q.id) + '" data-subkey="' + escapeHtml(it.key) + '" value="true"></td>' +
-          '<td><input type="radio" class="stu-tf" name="' + name + '" data-qid="' + escapeHtml(q.id) + '" data-subkey="' + escapeHtml(it.key) + '" value="false"></td></tr>';
-      }).join('') +
-      '</tbody></table></div>';
-  } else if (q.type === 'short_answer') {
-    inputHtml = '<div class="field" style="margin-top:0.75rem;max-width:320px;"><label style="font-size:0.85rem;font-weight:600;">Nhập đáp số của bạn:</label>' +
-      '<input type="text" class="stu-text" data-qid="' + escapeHtml(q.id) + '" placeholder="VD: -12 hoặc 5,42"></div>';
-  } else {
-    inputHtml = '<div class="field" style="margin-top:0.75rem;"><label style="font-size:0.85rem;font-weight:600;">Bài giải tự luận:</label>' +
-      '<textarea class="stu-text" data-qid="' + escapeHtml(q.id) + '" rows="4" placeholder="Trình bày lời giải của bạn tại đây..."></textarea></div>';
-  }
-
-  return '<div class="card stack" id="qcard-' + idx + '">' +
-    '<div class="row-between"><strong style="color:#1e40af;">Câu ' + (idx + 1) + ' (' + (Number(q.points) || 1) + ' điểm)</strong></div>' +
-    '<div class="question-rich-content" style="line-height:1.65;font-size:1rem;">' + formatRichQuestionHtml(body.text || '') + '</div>' +
-    (safeImg ? '<div class="question-figure"><img src="' + safeImg + '" alt="Hình minh họa câu ' + (idx + 1) + '" loading="lazy"></div>' : '') +
-    inputHtml +
-  '</div>';
 }
 
 function renderTaking(container) {
@@ -494,7 +479,7 @@ function updateProgressUi() {
 
   run.questions.forEach((q, idx) => {
     const value = run.answers[q.id];
-    const done = isOpenQuestionAnswered(q.type, value);
+    const done = isAnswered(q.type, value);
     container.querySelectorAll('[data-progress-question="' + idx + '"]').forEach((dot) => dot.classList.toggle('is-answered', done));
   });
 }
@@ -582,62 +567,8 @@ async function showResultPage(container, attemptId) {
   renderResultView(container, result);
 }
 
-// Chữ cái mà học sinh đã thấy trên màn hình cho một phương án gốc (đề đảo đáp án)
-function shownLetter(item, originalLetter) {
-  const keys = Array.isArray(item.option_keys) ? item.option_keys : null;
-  const pos = keys ? keys.indexOf(originalLetter) : -1;
-  return pos >= 0 ? MC_LETTERS[pos] : originalLetter;
-}
-
-// Lời giải ghi chữ cái theo đề gốc; khi đáp án bị đảo thì kèm bảng quy đổi
-function optionLetterNote(item) {
-  const moved = item.type === 'multiple_choice' && MC_LETTERS.some((l) => shownLetter(item, l) !== l);
-  if (!moved) return '';
-  return '<div class="muted" style="margin-top:0.25rem;font-size:0.82rem;">Đề đã đảo đáp án. Chữ cái trong lời giải theo đề gốc: ' +
-    MC_LETTERS.map((l) => l + ' → ' + escapeHtml(shownLetter(item, l))).join(', ') + ' (chữ bạn thấy).</div>';
-}
-
-function formatUserAnswer(item) {
-  const ua = item.user_answer;
-  const body = item.body || {};
-  if (item.type === 'multiple_choice') {
-    const letter = typeof ua === 'string' ? ua.trim().toUpperCase() : '';
-    const idx = MC_LETTERS.indexOf(letter);
-    const text = idx >= 0 ? body.options?.[idx] : '';
-    return text
-      ? '<strong>' + escapeHtml(shownLetter(item, letter)) + '.</strong> ' + formatRichQuestionHtml(text)
-      : (formatAnswerHtml(ua) || '(Bỏ trống)');
-  }
-  if (item.type === 'true_false') {
-    if (!ua || typeof ua !== 'object') return '(Bỏ trống)';
-    return (body.subItems || []).map((s) =>
-      escapeHtml(s.key) + ') ' + (ua[s.key] === true ? 'Đúng' : ua[s.key] === false ? 'Sai' : '—')).join(' · ');
-  }
-  return formatAnswerHtml(ua).trim() || '(Bỏ trống)';
-}
-
-function formatCorrectAnswer(item) {
-  const key = item.answer_key;
-  const body = item.body || {};
-  if (item.type === 'multiple_choice') {
-    const letter = String(key || 'A').trim().toUpperCase();
-    const text = body.options?.[MC_LETTERS.indexOf(letter)] || '';
-    return '<strong>' + escapeHtml(shownLetter(item, letter)) + '.</strong> ' + formatRichQuestionHtml(text);
-  }
-  if (item.type === 'true_false') {
-    return (body.subItems || []).map((s) =>
-      escapeHtml(s.key) + ') ' + (key && key[s.key] ? 'Đúng' : 'Sai')).join(' · ');
-  }
-  return formatRichQuestionHtml(String(key || ''));
-}
-
 function renderResultView(container, result) {
-  // Hiện theo đúng thứ tự câu học sinh đã làm (đề có đảo câu)
-  const order = Array.isArray(result.question_order) ? result.question_order : [];
-  const rank = (item) => { const i = order.indexOf(item.question_id); return i < 0 ? order.length : i; };
-  const original = Array.isArray(result.items) ? result.items : [];
-  const sorted = [...original].sort((a, b) => rank(a) - rank(b));
-  const items = relabelDisplayed(sorted, sorted.map((item) => original.indexOf(item)));
+  const items = arrangeResultItems(result);
   const showSolutions = items.length > 0 && items[0].answer_key !== undefined;
   const score = Number(result.score) || 0;
   const maxScore = Number(result.max_score) || 0;
@@ -659,6 +590,7 @@ function renderResultView(container, result) {
       '</div>' +
       '<div><button type="button" class="btn btn-primary" id="btn-back-exam-list">← Quay về danh sách đề</button></div>' +
     '</div>' +
+    '<div id="redo-box"></div>' +
     (items.length ? '<div class="stack">' + items.map((item, idx) => renderResultItem(item, idx, showSolutions)).join('') + '</div>' : '<div class="card muted" style="text-align:center;">Giáo viên chỉ công bố tổng điểm cho đề này.</div>') +
   '</div>';
 
@@ -666,6 +598,21 @@ function renderResultView(container, result) {
   container.querySelector('#btn-back-exam-list').addEventListener('click', () => {
     window.location.hash = 'student';
   });
+  showRedoBox(container, result);
+}
+
+// Ô "Làm lại câu sai". Lỗi (ví dụ server chưa có chức năng này) thì bỏ qua, trang kết quả vẫn dùng được.
+async function showRedoBox(container, result) {
+  const box = container.querySelector('#redo-box');
+  const hasWrong = (result.items || []).some((item) => item.type !== 'essay' && item.is_correct === false);
+  if (!box || !hasWrong) return;
+  let redo;
+  try {
+    redo = await getRedo(result.attempt_id);
+  } catch {
+    return;
+  }
+  if (box.isConnected) box.innerHTML = redoBoxHtml(result.attempt_id, redo);
 }
 
 function renderResultItem(item, idx, showSolutions) {
@@ -678,8 +625,6 @@ function renderResultItem(item, idx, showSolutions) {
         : { color: '#ca8a04', text: 'Chờ giáo viên chấm tự luận' };
   const body = item.body || {};
   const safeImg = sanitizeImageUrl(body.imageUrl || '');
-  const safeExpImg = sanitizeImageUrl(item.explanation_image || '');
-  const hasExplanation = Boolean(item.explanation) || Boolean(safeExpImg);
 
   return '<div class="card stack" style="border-left:4px solid ' + badge.color + ';">' +
     '<div class="row-between" style="flex-wrap:wrap;gap:0.5rem;"><strong>Câu ' + (idx + 1) + '</strong>' +
@@ -692,13 +637,6 @@ function renderResultItem(item, idx, showSolutions) {
         ? '<div style="margin-top:0.25rem;color:#15803d;"><strong>Đáp án đúng:</strong> ' + formatCorrectAnswer(item) + '</div>'
         : '') +
     '</div>' +
-    (showSolutions && hasExplanation
-      ? '<div style="padding:0.75rem;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:0.92rem;line-height:1.6;">' +
-          '<strong style="color:#065f46;">💡 Lời giải chi tiết:</strong>' +
-          optionLetterNote(item) +
-          (item.explanation ? '<div style="margin-top:0.25rem;">' + formatRichQuestionHtml(item.explanation) + '</div>' : '') +
-          (safeExpImg ? '<div class="question-figure" style="margin-top:0.5rem;"><img src="' + safeExpImg + '" alt="Hình lời giải câu ' + (idx + 1) + '" loading="lazy"></div>' : '') +
-        '</div>'
-      : '') +
+    (showSolutions ? explanationHtml(item, idx) : '') +
   '</div>';
 }
