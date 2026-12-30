@@ -468,3 +468,16 @@ test('chữ hiển thị cho giáo viên không dùng từ kỹ thuật', async 
   const parser = await publicFile('js/parser.js');
   for (const [call] of parser.matchAll(/onProgress\(\s*['`][^\n]*/g)) assert.doesNotMatch(call, jargon);
 });
+
+test('gói Pro có giá và cách liên hệ mua, trang bảo mật có địa chỉ liên hệ', async () => {
+  const { proPriceHtml, contactHtml } = await load('plans.js');
+  assert.match(proPriceHtml(), /119\.000đ\/tháng hoặc 799\.000đ\/năm/);
+  const contact = contactHtml();
+  for (const href of ['https://zalo.me/0967241329', 'tel:0967241329', 'mailto:tranduyhai4156@gmail.com']) {
+    assert.ok(contact.includes('href="' + href + '"'), 'thiếu ' + href);
+  }
+  assert.doesNotMatch(contact, /quản trị viên/);
+  const privacy = await publicFile('privacy.html');
+  assert.doesNotMatch(privacy, /sẽ được bổ sung/);
+  assert.ok(privacy.includes('href="mailto:tranduyhai4156@gmail.com"'));
+});

@@ -73,7 +73,7 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
   select public.create_license_code(365, 'ghi chú: người mua, ngày');
   ```
   Mã dùng được một lần, thời hạn cộng dồn. Hết hạn thì tài khoản về gói miễn phí, dữ liệu giữ nguyên.
-- Giá và liên hệ: đặt `PRO_PRICE_TEXT` và `CONTACT_URL` (https, mailto hoặc tel) trong `public/js/config.js`. Để trống thì không hiện giá.
+- Giá và liên hệ: đặt `PRO_PRICE_TEXT`, `CONTACT_URL` (https, mailto hoặc tel), `CONTACT_PHONE`, `CONTACT_EMAIL` trong `public/js/config.js`. Để trống `PRO_PRICE_TEXT` thì không hiện giá. Địa chỉ liên hệ trong `privacy.html` sửa riêng.
 - Trước khi thu phí: rà soát pháp lý `privacy.html` và `terms.html`, chuyển Vercel khỏi gói Hobby (chỉ cho phi thương mại).
 
 ## 6. Cấu trúc thư mục

@@ -1,6 +1,6 @@
 // Nội dung các gói, dùng chung cho trang giới thiệu và hộp "Gói & giá".
 // Hạn mức thật được kiểm tra ở server (migration); các con số ở đây chỉ để hiển thị.
-import { PRO_PRICE_TEXT, CONTACT_URL, SHARED_AI_ENABLED } from './config.js';
+import { PRO_PRICE_TEXT, CONTACT_URL, CONTACT_PHONE, CONTACT_EMAIL, SHARED_AI_ENABLED } from './config.js';
 import { escapeHtml } from './ui-helpers.js';
 
 export const FREE_EXAM_LIMIT = 20;
@@ -30,10 +30,18 @@ export function proPriceHtml() {
   return PRO_PRICE_TEXT ? '<p style="margin:0 0 0.5rem; font-weight:700;">' + escapeHtml(PRO_PRICE_TEXT) + '</p>' : '';
 }
 
-// Nút liên hệ mua gói. Chỉ nhận liên kết https, mailto, tel.
+// Nút và thông tin liên hệ mua gói. Nút chỉ nhận liên kết https, mailto, tel.
 export function contactHtml(cssClass = 'btn btn-primary') {
-  if (/^(https:|mailto:|tel:)/i.test(CONTACT_URL)) {
-    return '<a class="' + cssClass + '" href="' + escapeHtml(CONTACT_URL) + '" target="_blank" rel="noopener">Liên hệ mua gói Pro</a>';
-  }
-  return '<p class="muted" style="margin:0; font-size:0.85rem;">Liên hệ quản trị viên hệ thống để nhận mã kích hoạt.</p>';
+  const link = (href, text) => '<a href="' + escapeHtml(href) + '">' + escapeHtml(text) + '</a>';
+  const details = [
+    CONTACT_PHONE ? 'Điện thoại/Zalo: ' + link('tel:' + CONTACT_PHONE, CONTACT_PHONE) : '',
+    CONTACT_EMAIL ? 'Email: ' + link('mailto:' + CONTACT_EMAIL, CONTACT_EMAIL) : '',
+  ].filter(Boolean).join('<br>');
+  const button = /^(https:|mailto:|tel:)/i.test(CONTACT_URL)
+    ? '<a class="' + cssClass + '" href="' + escapeHtml(CONTACT_URL) + '" target="_blank" rel="noopener">Liên hệ mua gói Pro</a>'
+    : '';
+  if (!button && !details) return '<p class="muted" style="margin:0; font-size:0.85rem;">Liên hệ quản trị viên hệ thống để nhận mã kích hoạt.</p>';
+  return '<div style="display:grid; gap:0.5rem; justify-items:start;">' + button +
+    '<p class="muted" style="margin:0; font-size:0.85rem; overflow-wrap:anywhere;">' + (details ? details + '<br>' : '') +
+    'Sau khi thanh toán, bạn nhận mã kích hoạt gói Pro.</p></div>';
 }
