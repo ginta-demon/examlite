@@ -44,6 +44,7 @@ import {
   compressImageToWebp,
   formatDuration,
   formatDateTime,
+  formatExportTime,
   showToast,
   initFormValidation,
   enableDialogBackdropClose,
@@ -530,6 +531,7 @@ async function renderAdminDashboard(container, admin) {
 
   container.querySelector('#btn-admin-logout').addEventListener('click', async () => {
     await signOutAdmin();
+    adminState.editingExam = null;
     showToast('Đã đăng xuất.', 'info');
     renderAdminPortal(container);
   });
@@ -607,6 +609,15 @@ async function renderAdminDashboard(container, admin) {
     renderSubmissionsTab(tabContainer, exams, container, admin);
   }
 }
+
+// Cảnh báo khi đóng hoặc tải lại trang mà đề đang soạn có thay đổi chưa lưu
+window.addEventListener('beforeunload', (event) => {
+  const draft = adminState.editingExam;
+  const baseline = adminState.draftBaseline;
+  if (!draft || baseline?.draft !== draft || JSON.stringify(draft) === baseline.json) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 function createEmptyExamDraft() {
   return {
@@ -747,6 +758,8 @@ async function openAssignDialog(exam) {
   }
   const assignedByClass = new Map(existing.map((a) => [a.class_id, a]));
   const first = existing[0] || null;
+  // Học sinh không thấy đề nháp: chỉ cho sửa hoặc gỡ lớp đã giao từ trước
+  const isDraft = exam.published === false;
 
   const toLocalInput = (iso) => {
     if (!iso) return '';
@@ -762,12 +775,13 @@ async function openAssignDialog(exam) {
   dialog.innerHTML = `
     <form method="dialog" class="stack" id="assign-form">
       <h2 style="margin:0; font-size:1.2rem;">Giao đề: ${escapeHtml(exam.title)}</h2>
+      ${isDraft ? '<p style="margin:0; color:#b45309; font-size:0.9rem;">Đề đang là bản nháp nên học sinh chưa thấy. Bấm "Sửa / Duyệt câu hỏi", đổi trạng thái sang đang mở rồi giao.</p>' : ''}
       ${classes.length
         ? `<div class="stack" style="gap:0.4rem;">
             <strong style="font-size:0.9rem;">Chọn lớp được làm đề này</strong>
             ${classes.map((c) => `
               <label style="display:flex; gap:0.5rem; align-items:center;">
-                <input type="checkbox" class="assign-class" value="${escapeHtml(c.id)}" ${assignedByClass.has(c.id) ? 'checked' : ''}>
+                <input type="checkbox" class="assign-class" value="${escapeHtml(c.id)}" ${assignedByClass.has(c.id) ? 'checked' : isDraft ? 'disabled' : ''}>
                 <span>${escapeHtml(c.name)} <span class="muted" style="font-size:0.85rem;">(mã ${escapeHtml(c.join_code)})</span></span>
               </label>`).join('')}
           </div>`
@@ -782,7 +796,7 @@ async function openAssignDialog(exam) {
         <input type="number" id="assign-max" min="1" max="20" value="${first?.max_attempts || 1}"></div>
       <div class="row-between" style="margin-top:0.5rem;">
         <button type="button" class="btn btn-outline" id="assign-cancel">Hủy</button>
-        <button type="submit" class="btn btn-primary" ${classes.length ? '' : 'disabled'}>Lưu giao đề</button>
+        <button type="submit" class="btn btn-primary" ${classes.length && (!isDraft || existing.length) ? '' : 'disabled'}>Lưu giao đề</button>
       </div>
     </form>
   `;
@@ -987,6 +1001,8 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
 
   ['#exam-title', '#exam-duration', '#exam-status', '#exam-show-solutions', '#exam-desc', '#exam-shuffle-questions', '#exam-shuffle-options'].forEach((sel) => {
     tabContainer.querySelector(sel).addEventListener('change', syncHeaderFields);
+    // Đang gõ dở mà tải lại trang thì 'change' chưa kịp chạy
+    tabContainer.querySelector(sel).addEventListener('input', syncHeaderFields);
   });
 
   tabContainer.querySelector('#btn-cancel-edit').addEventListener('click', () => {
@@ -1199,6 +1215,12 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     tabContainer,
     admin
   );
+
+  // Mốc để biết đề có thay đổi chưa lưu hay không: chụp một lần khi mở đề
+  if (adminState.draftBaseline?.draft !== draft) {
+    syncHeaderFields();
+    adminState.draftBaseline = { draft, json: JSON.stringify(draft) };
+  }
 
   // Cập nhật ghi chú cụm câu khi giáo viên sửa đề bài
   tabContainer.querySelector('#staging-questions-list').addEventListener('input', () => {
@@ -1617,9 +1639,9 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
       renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
     });
 
-    cardEl.querySelector('.q-points-input').addEventListener('change', (e) => {
+    ['change', 'input'].forEach((type) => cardEl.querySelector('.q-points-input').addEventListener(type, (e) => {
       q.points = Math.max(0.1, Number(e.target.value) || 1);
-    });
+    }));
 
     cardEl.querySelectorAll('.q-mc-opt').forEach((optInput) => {
       optInput.addEventListener('input', () => {
@@ -1990,11 +2012,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
   let attemptsCache = [];
   let statsCache = null;
 
-  try {
-    const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
-    attemptsCache = attempts;
-    statsCache = stats;
-
+  const showStats = (stats) => {
     const statsBox = tabContainer.querySelector('#stats-box');
     statsBox.className = 'card stack';
     statsBox.innerHTML = `
@@ -2016,6 +2034,24 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         </tbody>
       </table></div>` : ''}
     `;
+  };
+
+  // Sau khi chấm tự luận: điểm trên màn hình và trong file xuất phải là điểm mới
+  const refresh = async () => {
+    const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
+    attemptsCache = attempts;
+    statsCache = stats;
+    showStats(stats);
+    const box = tabContainer.querySelector('#score-box');
+    renderScoreSummary(box, attempts, box.querySelector('#score-class')?.value || '');
+  };
+
+  try {
+    const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
+    attemptsCache = attempts;
+    statsCache = stats;
+
+    showStats(stats);
 
     renderScoreSummary(tabContainer.querySelector('#score-box'), attempts);
 
@@ -2050,7 +2086,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       }).join('');
 
       listEl.querySelectorAll('[data-open-attempt]').forEach((btn) => {
-        btn.addEventListener('click', () => toggleAttemptDetail(listEl, btn.dataset.openAttempt));
+        btn.addEventListener('click', () => toggleAttemptDetail(listEl, btn.dataset.openAttempt, refresh));
       });
     }
   } catch (err) {
@@ -2121,7 +2157,7 @@ function renderScoreSummary(box, attempts, className = '') {
   box.querySelector('#score-class')?.addEventListener('change', (e) => renderScoreSummary(box, attempts, e.target.value));
 }
 
-async function toggleAttemptDetail(listEl, attemptId) {
+async function toggleAttemptDetail(listEl, attemptId, onGraded) {
   const box = listEl.querySelector('[data-detail-of="' + attemptId + '"]');
   if (box.dataset.open === '1') {
     box.innerHTML = '';
@@ -2132,7 +2168,7 @@ async function toggleAttemptDetail(listEl, attemptId) {
   box.innerHTML = '<div class="muted" style="margin-top:0.75rem;">Đang tải chi tiết...</div>';
   try {
     const detail = await getAttemptDetail(attemptId);
-    renderAttemptDetail(box, detail, attemptId, listEl);
+    renderAttemptDetail(box, detail, attemptId, listEl, onGraded);
   } catch (err) {
     box.innerHTML = '<div style="color:#dc2626; margin-top:0.75rem;">' + escapeHtml(friendlyError(err)) + '</div>';
   }
@@ -2184,7 +2220,7 @@ function figureHtml(url, alt) {
   return safe ? '<div class="question-figure"><img src="' + safe + '" alt="' + escapeHtml(alt) + '" loading="lazy"></div>' : '';
 }
 
-function renderAttemptDetail(box, detail, attemptId, listEl) {
+function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
   const items = detail.items || [];
   box.dataset.open = '1';
   // Đề đảo câu: ghi thêm số câu mà học sinh đã thấy để đối chiếu khi phúc khảo
@@ -2228,16 +2264,18 @@ function renderAttemptDetail(box, detail, attemptId, listEl) {
     box.querySelectorAll('.essay-grade-input').forEach((inp) => {
       manual[inp.dataset.qId] = Math.max(0, Number(inp.value) || 0);
     });
-    e.currentTarget.disabled = true;
+    const saveBtn = e.currentTarget;
+    saveBtn.disabled = true;
     try {
       const result = await gradeAttempt(attemptId, manual);
+      await onGraded().catch(() => showToast('Đã lưu điểm nhưng chưa làm mới được bảng điểm. Hãy tải lại trang trước khi xuất file.', 'error'));
       const scoreEl = listEl.querySelector('[data-score-of="' + attemptId + '"]');
       if (scoreEl) scoreEl.textContent = Number(result.score).toFixed(2) + ' / ' + Number(result.max_score).toFixed(2) + ' đ';
       showToast('Đã lưu điểm chấm.', 'success');
-      renderAttemptDetail(box, await getAttemptDetail(attemptId), attemptId, listEl);
+      renderAttemptDetail(box, await getAttemptDetail(attemptId), attemptId, listEl, onGraded);
     } catch (err) {
       showToast(friendlyError(err), 'error');
-      e.currentTarget.disabled = false;
+      saveBtn.disabled = false;
     }
   });
 }
@@ -2252,8 +2290,8 @@ async function downloadXlsx(attempts, stats, examId) {
     a.exam_assignments?.classes?.name || '',
     a.student_info || '',
     a.attempt_no,
-    a.started_at || '',
-    a.submitted_at || '',
+    formatExportTime(a.started_at),
+    formatExportTime(a.submitted_at),
     a.score ?? '',
     a.max_score ?? '',
     a.tab_switches,
@@ -2374,8 +2412,8 @@ function downloadCsv(attempts, examId) {
     a.exam_assignments?.classes?.name || '',
     a.student_info || '',
     a.attempt_no,
-    a.started_at || '',
-    a.submitted_at || '',
+    formatExportTime(a.started_at),
+    formatExportTime(a.submitted_at),
     a.score ?? '',
     a.max_score ?? '',
     a.tab_switches,

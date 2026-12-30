@@ -2323,21 +2323,34 @@ function parseCsvQuestions(csvRaw) {
   }
 
   if (rows.length < 2) return [];
-  const headers = rows[0].map((h) => h.toLowerCase().trim());
-  const findCol = (...keys) => headers.findIndex((h) => keys.some((k) => h === k || h.includes(k)));
+  // Chuẩn hóa tiêu đề: "Đáp án A", "option_a", "A." đều về dạng chữ thường, cách nhau một dấu cách
+  // Bỏ dấu tiếng Việt để "Phuong an A" và "Phương án A" như nhau
+  const headers = rows[0].map((h) => h.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g, 'd')
+    .replace(/[_().:*/\[\]-]+/g, ' ').replace(/\s+/g, ' ').trim());
+  // Cột phương án phải đúng là "A", "Đáp án A"...: khớp một phần sẽ lấy nhầm "id", "Câu hỏi", "code"
+  const optionCols = ['a', 'b', 'c', 'd'].map((letter) => {
+    const pattern = new RegExp('^(?:(?:option|opt|ans|answer|choice|dap an|phuong an|lua chon|chon|pa) ?)?' + letter + '(?: text)?$');
+    return headers.findIndex((h) => pattern.test(h));
+  });
+  // Các cột khác: ưu tiên trùng khớp hoàn toàn theo thứ tự từ khóa, rồi mới đến khớp một phần
+  const findCol = (...keys) => {
+    for (const matches of [(h, k) => h === k, (h, k) => h.includes(k)]) {
+      for (const key of keys) {
+        const found = headers.findIndex((h, i) => !optionCols.includes(i) && matches(h, key));
+        if (found >= 0) return found;
+      }
+    }
+    return -1;
+  };
 
-  const colQ = findCol('question', 'câu hỏi', 'đề bài', 'text');
-  const colA = findCol('option_a', 'đáp án a', 'phương án a', 'a');
-  const colB = findCol('option_b', 'đáp án b', 'phương án b', 'b');
-  const colC = findCol('option_c', 'đáp án c', 'phương án c', 'c');
-  const colD = findCol('option_d', 'đáp án d', 'phương án d', 'd');
-  const colAns = findCol('correct', 'answer', 'đáp án đúng', 'đáp số');
-  const colPts = findCol('points', 'điểm');
-  const colExp = findCol('explanation', 'lời giải', 'giải thích');
-  const colImg = findCol('image', 'hình', 'imageurl');
+  const colQ = findCol('question text', 'question', 'cau hoi', 'de bai', 'noi dung', 'text');
+  const colAns = findCol('correct answer', 'correct', 'answer', 'dap an dung', 'dap an', 'dap so');
+  const colPts = findCol('points', 'diem');
+  const colExp = findCol('explanation', 'loi giai', 'giai thich');
+  const colImg = findCol('image url', 'imageurl', 'image', 'hinh');
 
   return rows.slice(1).map((r, idx) => {
-    const opts = [colA, colB, colC, colD]
+    const opts = optionCols
       .map((c) => (c >= 0 && r[c] ? normalizeMathText(stripLeadingOptionPrefix(r[c])) : ''))
       .filter(Boolean);
 
@@ -2349,7 +2362,8 @@ function parseCsvQuestions(csvRaw) {
       text: normalizeMathText(colQ >= 0 ? r[colQ] : r[0] || ''),
       options: opts,
       subItems: [],
-      correctAnswer: colAns >= 0 ? (r[colAns] || '').trim() : opts.length >= 2 ? 'A' : '',
+      // Không đoán đáp án: để trống thì bước kiểm tra sau import sẽ báo
+      correctAnswer: colAns >= 0 ? (r[colAns] || '').trim() : '',
       explanation: colExp >= 0 ? normalizeMathText(r[colExp] || '') : '',
       imageUrl: colImg >= 0 ? sanitizeImageUrl(r[colImg] || '') : ''
     };

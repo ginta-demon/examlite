@@ -6,6 +6,7 @@ import {
 } from './store.js';
 import { sanitizeImageUrl } from './parser.js';
 import { relabelDisplayed } from './question-refs.js';
+import { keepUnsent, readUnsent, dropUnsent } from './answer-backup.js';
 import {
   escapeHtml, formatRichQuestionHtml, formatAnswerHtml, renderMath, formatDuration, formatDateTime, showToast,
 } from './ui-helpers.js';
@@ -239,15 +240,19 @@ async function startExam(container, assignmentId) {
     return;
   }
 
+  // Đáp án chưa kịp gửi ở lần trước mới hơn bản trên server
+  const unsent = readUnsent(data.attempt_id);
+  const saved = data.answers && typeof data.answers === 'object' ? data.answers : {};
+
   run = {
     assignmentId,
     attemptId: data.attempt_id,
     title: data.title,
     durationMinutes: data.duration_minutes,
     questions: relabelTaking(data.questions || []),
-    answers: data.answers && typeof data.answers === 'object' ? data.answers : {},
+    answers: { ...saved, ...unsent },
     deadlineMs: Date.parse(data.deadline),
-    dirty: false,
+    dirty: Boolean(unsent),
     saving: false,
     savingPromise: null,
     submitting: false,
@@ -261,6 +266,7 @@ async function startExam(container, assignmentId) {
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibilityChange);
   renderTaking(container);
+  if (run.dirty) scheduleSave();
 }
 
 // Đề đảo câu: số câu được nhắc trong đề ("ở Câu 23") đổi theo số đang hiển thị
@@ -413,6 +419,7 @@ function setAnswer(questionId, value) {
   if (!run || run.submitted) return;
   run.answers[questionId] = value;
   run.dirty = true;
+  keepUnsent(run.attemptId, run.answers);
   scheduleSave();
   updateProgressUi();
 }
@@ -445,12 +452,15 @@ async function flushSave() {
   run.savingPromise = saveProgress(attemptId, snapshot)
     .then(() => {
       if (run && run.attemptId === attemptId) {
+        // Chỉ xóa khi bản tạm đúng là bản vừa gửi: học sinh (hoặc tab khác) có thể đã chọn thêm
+        if (JSON.stringify(readUnsent(attemptId)) === JSON.stringify(snapshot)) dropUnsent(attemptId);
         setSaveStatus('Đã lưu lúc ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
     })
     .catch((err) => {
       const msg = String(err?.message || '');
       if (/deadline_passed|already_submitted/.test(msg)) {
+        dropUnsent(attemptId);
         setSaveStatus(friendlyError(err), true);
         return;
       }
@@ -530,6 +540,7 @@ async function submitNow(auto) {
   try {
     const result = await submitAttempt(current.attemptId);
     current.submitted = true;
+    dropUnsent(current.attemptId);
     preloadedResults.set(current.attemptId, result);
     clearInterval(current.timerId);
     clearTimeout(current.saveTimer);
@@ -566,6 +577,8 @@ async function showResultPage(container, attemptId) {
       return;
     }
   }
+  // Chỉ lượt đã nộp mới có kết quả, nên lúc này bản tạm không còn cần
+  dropUnsent(attemptId);
   renderResultView(container, result);
 }
 

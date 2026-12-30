@@ -260,6 +260,14 @@ export function formatDuration(totalSeconds = 0) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+// Thời gian trong file CSV/Excel: giờ trên máy giáo viên, không phải chuỗi UTC
+export function formatExportTime(ts) {
+  const date = new Date(ts || NaN);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear() + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
 export function formatDateTime(ts) {
   if (!ts) return 'Vừa xong';
   try {
