@@ -424,6 +424,8 @@
   text-decoration: none;
   transition: background-color 0.15s, border-color 0.15s, color 0.15s;
   }
+  /* display của .btn không được đè thuộc tính hidden */
+  .btn[hidden] { display: none; }
   
   .btn:hover:not(:disabled) {
   background: var(--surface-muted);
