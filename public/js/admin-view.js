@@ -421,16 +421,16 @@ async function renderAdminDashboard(container, admin) {
       <div id="onboarding-slot"></div>
       <div class="card row-between" style="flex-wrap:wrap; gap:1rem;">
         <div>
-          <h1 style="margin:0; font-size:1.35rem;">Bảng điều khiển Giáo viên / Admin</h1>
+          <h1 style="margin:0; font-size:1.35rem;">Bảng điều khiển giáo viên</h1>
           <p class="muted" style="margin:0.25rem 0 0; font-size:0.9rem;">
             Xin chào <strong>${escapeHtml(admin.email || 'Admin')}</strong> ·
-            Backend: <strong>Supabase</strong> · <strong>${classes.length}</strong> lớp · <strong>${exams.length}</strong> đề
+            <strong>${classes.length}</strong> lớp · <strong>${exams.length}</strong> đề
           </p>
           ${renderPlanBar(plan)}
         </div>
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-ai-settings">
-            ⚙️ Cấu hình AI OCR ${savedApiKey ? '✅' : ''}
+            ⚙️ Cấu hình AI đọc đề ${savedApiKey ? '✅' : ''}
           </button>
           <button type="button" class="btn btn-primary" id="btn-create-new-exam">
             + Tạo / Import Đề Mới
@@ -459,9 +459,9 @@ async function renderAdminDashboard(container, admin) {
 
     <dialog id="ai-key-dialog" class="modal" style="max-width:520px; width:92%; border-radius:12px; border:1px solid #cbd5e1; padding:1.5rem;">
       <form method="dialog" class="stack" id="ai-key-form">
-        <h2 style="margin:0; font-size:1.2rem;">Cấu hình Gemini Flash Vision (Import PDF Toán)</h2>
+        <h2 style="margin:0; font-size:1.2rem;">Cấu hình AI đọc đề PDF (Gemini)</h2>
         <p class="muted" style="font-size:0.9rem; line-height:1.5;">
-          Khi nhập Gemini API Key, hệ thống dùng AI Vision đọc chuẩn 99% công thức LaTeX, tách riêng Lời giải và <strong>tự động khoanh vùng cắt đồ thị TikZ / bảng biến thiên</strong> sang ảnh WebP sắc nét. Nếu để trống, hệ thống dùng bộ đọc PDF cục bộ (Spatial Masking).
+          Khi nhập Gemini API Key, AI đọc công thức Toán, tách riêng lời giải và <strong>tự cắt hình đồ thị, bảng biến thiên</strong>. Hãy kiểm tra lại câu hỏi trước khi lưu. Nếu để trống, hệ thống đọc PDF ngay trên máy, kém chính xác hơn với công thức.
         </p>
         <details class="ai-key-guide" style="font-size:0.88rem; line-height:1.5; border:1px solid #dbeafe; border-radius:8px; padding:0.6rem 0.8rem; background:#f8fafc;">
           <summary style="cursor:pointer; font-weight:700; color:#1d4ed8;">Hướng dẫn lấy Gemini API Key (miễn phí)</summary>
@@ -596,7 +596,7 @@ async function renderAdminDashboard(container, admin) {
     if (val) localStorage.setItem(GEMINI_KEY_STORAGE, val);
     else localStorage.removeItem(GEMINI_KEY_STORAGE);
     aiDialog.close();
-    showToast('Đã lưu cấu hình AI OCR!', 'success');
+    showToast('Đã lưu cấu hình AI!', 'success');
     renderAdminDashboard(container, admin);
   });
 
@@ -921,11 +921,11 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
           <div>
             <h3 style="margin:0; font-size:1.05rem;">📥 Import tự động từ File (DOCX, PDF, TXT, JSON, CSV) hoặc Google Docs</h3>
             <p class="muted" style="margin:0.2rem 0 0; font-size:0.85rem;">
-              Chuyển đổi trực tiếp cây công thức Word OMML sang LaTeX <code>$...$</code>, lọc sạch chữ rác đồ thị TikZ và nén hình sang WebP.
+              Giữ công thức của Word (đổi sang LaTeX <code>$...$</code>), bỏ chữ rác lẫn từ hình vẽ và nén ảnh cho nhẹ.
             </p>
           </div>
           <span style="font-size:0.8rem; padding:0.25rem 0.6rem; border-radius:6px; background:${hasApiKey ? '#dbeafe' : '#fef3c7'}; color:${hasApiKey ? '#1e40af' : '#92400e'}; font-weight:600;">
-            Chế độ PDF: ${hasApiKey ? (localStorage.getItem(GEMINI_KEY_STORAGE) ? '✨ AI Vision + Auto-Crop (khóa riêng)' : '✨ AI Vision + Auto-Crop (AI dùng chung)') : '⚡ Local Spatial Masking (Chưa nhập API Key)'}
+            Chế độ PDF: ${hasApiKey ? (localStorage.getItem(GEMINI_KEY_STORAGE) ? '✨ AI đọc đề và cắt hình (khóa riêng)' : '✨ AI đọc đề và cắt hình (AI dùng chung)') : '⚡ Đọc ngay trên máy (chưa nhập API Key)'}
           </span>
         </div>
 
@@ -938,7 +938,7 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
           <div class="row" style="gap:1.25rem; flex-wrap:wrap; font-size:0.86rem; color:#334155;">
             <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
               <input type="checkbox" id="import-fast-mode" checked>
-              <span>🧠 <strong>AI Vision toàn trang</strong> (Toán LaTeX + cắt đồ thị chính xác)</span>
+              <span>🧠 <strong>AI đọc toàn trang</strong> (Toán LaTeX + cắt đồ thị chính xác)</span>
             </label>
             <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
               <input type="checkbox" id="import-skip-solution">

@@ -293,7 +293,7 @@ export function showToast(message, type = 'info') {
     document.body.appendChild(container);
   }
   container.style.cssText =
-    'position:fixed; bottom:1.25rem; right:1.25rem; z-index:9999; display:flex; flex-direction:column; gap:0.5rem; max-width:360px;';
+    'position:fixed; bottom:var(--toast-bottom, 1.25rem); right:1.25rem; z-index:9999; display:flex; flex-direction:column; gap:0.5rem; max-width:360px;';
 
   const bgMap = {
     success: '#16a34a',

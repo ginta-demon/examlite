@@ -134,10 +134,14 @@ function renderAssignmentCard(a) {
   '</div>';
 }
 
-function joinFormHtml(profile, inviteCode = '') {
+function joinFormHtml(profile, inviteCode = '', offerSignIn = false) {
   return '<div class="card stack" style="max-width:520px;">' +
     '<h3 style="margin:0;">Vào lớp bằng mã</h3>' +
     '<p class="muted" style="margin:0;font-size:0.9rem;">Nhập mã lớp do giáo viên cung cấp. Bạn có thể vào nhiều lớp.</p>' +
+    (offerSignIn
+      ? '<p style="margin:0;font-size:0.9rem;">Đã có tài khoản? <button type="button" id="join-have-account" ' +
+        'style="background:none;border:none;padding:0.25rem 0;font:inherit;color:#1d4ed8;text-decoration:underline;cursor:pointer;">Đăng nhập</button> trước khi vào lớp.</p>'
+      : '') +
     '<form id="join-class-form" class="stack">' +
       '<div class="field"><label for="join-code">Mã lớp *</label>' +
         '<input type="text" id="join-code" required maxlength="12" autocomplete="off" style="text-transform:uppercase;" placeholder="VD: K7MQ2XHP" value="' + escapeHtml(inviteCode) + '"></div>' +
@@ -161,21 +165,34 @@ async function renderHome(container, inviteCode = '') {
   }
   const account = await getStudentAccount().catch(() => null);
   const profile = loadProfile();
+  // Người mới (chưa đăng nhập, chưa có đề, chưa từng vào lớp trên máy này): ô vào lớp lên trước
+  const isNew = !account && !items.length && !profile.name;
+  const cards = items.length
+    ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1rem;">' + items.map(renderAssignmentCard).join('') + '</div>'
+    : '<div class="card muted" style="text-align:center;padding:2rem;">' +
+      (inviteCode ? 'Chưa có đề nào được giao cho bạn.' : 'Bạn chưa có đề nào. Hãy nhập mã lớp bên dưới.') + '</div>';
 
   container.innerHTML = '<div class="stack">' +
     '<div class="card" style="background:linear-gradient(135deg,#1e40af,#2563eb);color:#ffffff;border:none;">' +
       '<h1 style="margin:0;font-size:1.5rem;color:#ffffff;">Đề thi của tôi</h1>' +
       '<p style="margin:0.4rem 0 0;opacity:0.9;font-size:0.95rem;">Chọn đề được giao để bắt đầu làm bài. Bài làm được lưu tự động.</p>' +
     '</div>' +
-    accountBarHtml(account) +
-    // Đến từ link mời: đưa ô vào lớp lên đầu
-    (inviteCode ? joinFormHtml(profile, inviteCode) : '') +
-    (items.length
-      ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1rem;">' + items.map(renderAssignmentCard).join('') + '</div>'
-      : '<div class="card muted" style="text-align:center;padding:2rem;">Bạn chưa có đề nào. Hãy nhập mã lớp bên dưới.</div>') +
-    (inviteCode ? '' : joinFormHtml(profile)) +
+    (isNew
+      ? joinFormHtml(profile, inviteCode, true) + accountBarHtml(account)
+      : accountBarHtml(account) +
+        // Đến từ link mời: đưa ô vào lớp lên đầu
+        (inviteCode ? joinFormHtml(profile, inviteCode) : '') +
+        cards +
+        (inviteCode ? '' : joinFormHtml(profile))) +
   '</div>';
 
+  container.querySelector('#join-have-account')?.addEventListener('click', () => {
+    const box = container.querySelector('#account-form-box');
+    if (box.querySelector('#account-form')?.dataset.mode !== 'login') container.querySelector('[data-account="login"]').click();
+    const field = box.querySelector('#account-username');
+    field.scrollIntoView({ block: 'center' });
+    field.focus();
+  });
   bindAccountBar(container, {
     api: { createStudentAccount, createSeparateStudentAccount, signInStudent, signOutStudent, friendlyError },
     account,
