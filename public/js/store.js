@@ -377,6 +377,11 @@ export async function getExamStats(examId) {
   return unwrap(await teacher().rpc('exam_stats', { p_exam_id: examId }));
 }
 
+// Số liệu từng câu: mỗi học sinh tính lượt nộp đầu tiên; classId rỗng = mọi lớp
+export async function getItemAnalysis(examId, classId) {
+  return unwrap(await teacher().rpc('item_analysis', { p_exam_id: examId, p_class_id: classId || null }));
+}
+
 /* ==================== HỌC SINH (ẨN DANH) ==================== */
 
 // Tạo phiên ẩn danh nếu chưa có. Mỗi trình duyệt là một học sinh.

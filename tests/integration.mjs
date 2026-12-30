@@ -435,6 +435,75 @@ async function main() {
   }
   check('cụm: SQL cho đúng kết quả mong đợi trên mọi ca', !wrong.length, wrong.join(' | '));
 
+  // ---------- Phân tích câu hỏi sau khi nộp bài ----------
+  const tI = mk();
+  must(await tI.auth.signUp({ email: 'ti' + stamp + '@example.test', password: PW }), 'signup I');
+  const uidI = (await tI.auth.getUser()).data.user.id;
+  const iA = must(await tI.from('classes').insert({ teacher_id: uidI, name: 'PT A' }).select().single(), 'class iA');
+  const iB = must(await tI.from('classes').insert({ teacher_id: uidI, name: 'PT B' }).select().single(), 'class iB');
+  const iQuestions = [
+    { type: 'multiple_choice', points: 1, body: { text: 'Câu chọn phương án', options: ['1', '2', '3', '4'] }, answer: 'B' },
+    { type: 'true_false', points: 1, body: { text: 'Câu đúng sai', subItems: ['a', 'b', 'c', 'd'].map((key) => ({ key, text: key })) }, answer: { a: true, b: false, c: true, d: false } },
+    { type: 'short_answer', points: 1, body: { text: 'Câu điền đáp số' }, answer: '1/3' },
+    { type: 'essay', points: 2, body: { text: 'Câu tự luận' }, answer: null },
+  ];
+  const iExam = { title: 'Phân tích ' + stamp, shuffleOptions: true, isPublished: true, questions: iQuestions };
+  const examI = must(await tI.rpc('save_exam', { p_exam: iExam }), 'save exam I');
+  const iIds = must(await tI.from('questions').select('id').eq('exam_id', examI).order('position'), 'ids I').map((r) => r.id);
+  const asgI = {};
+  for (const c of [iA, iB]) {
+    asgI[c.id] = must(await tI.rpc('assign_exam', { p_exam_id: examI, p_class_id: c.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 2 }), 'assign I');
+  }
+  const pupil = async (name, klass) => {
+    const s = mk();
+    must(await s.auth.signInAnonymously(), 'anon ' + name);
+    must(await s.rpc('join_class', { p_code: klass.join_code, p_name: name, p_info: '' }), 'join ' + name);
+    return s;
+  };
+  const take = async (s, klass, [mc, tf, short], submit = true) => {
+    const a = must(await s.rpc('start_attempt', { p_assignment_id: asgI[klass.id], p_option_keys: true }), 'start I');
+    const answers = {};
+    if (mc !== undefined) answers[iIds[0]] = mc;
+    if (tf !== undefined) answers[iIds[1]] = tf;
+    if (short !== undefined) answers[iIds[2]] = short;
+    must(await s.rpc('save_progress', { p_attempt_id: a.attempt_id, p_answers: answers }), 'save I');
+    if (submit) must(await s.rpc('submit_attempt', { p_attempt_id: a.attempt_id }), 'submit I');
+  };
+  const right = { a: true, b: false, c: true, d: false };
+  const p1 = await pupil('PT1', iA);
+  await take(p1, iA, ['B', right, '1/3']);
+  await take(await pupil('PT2', iA), iA, ['C', { ...right, a: false }, '0,5']);
+  await take(await pupil('PT3', iA), iA, ['C', { a: true }, '0.5']);
+  await take(await pupil('PT4', iB), iB, []);
+  await take(p1, iA, ['A', right, '1/3']); // lượt 2 của PT1 không được tính
+  await take(await pupil('PT5', iA), iA, ['D', right, '9'], false); // chưa nộp
+
+  const analysis = async (classId = null) => must(await tI.rpc('item_analysis', { p_exam_id: examI, p_class_id: classId }), 'item_analysis');
+  const d = await analysis();
+  const [iq1, iq2, iq3] = d.questions;
+  const choice = (all, upper) => ({ all, upper });
+  const same = (a, b) => ['A', 'B', 'C', 'D', 'blank'].every((l) => a[l]?.all === b[l].all && a[l]?.upper === b[l].upper);
+  check('phân tích: chỉ lượt đầu, bỏ bài chưa nộp', d.students === 4 && d.group_size === 2, JSON.stringify([d.students, d.group_size]));
+  check('phân tích: bỏ câu tự luận', d.questions.length === 3 && iq1.type === 'multiple_choice' && iq3.type === 'short_answer');
+  check('phân tích: đếm theo phương án gốc', same(iq1.choices, { A: choice(0, 0), B: choice(1, 1), C: choice(2, 1), D: choice(0, 0), blank: choice(1, 0) }), JSON.stringify(iq1.choices));
+  check('phân tích: tỉ lệ đúng và nhóm cao/thấp', iq1.key === 'B' && iq1.rate === 0.25 && iq1.upper_rate === 0.5 && iq1.lower_rate === 0 && iq2.rate === 0.4 && iq2.upper_size === 2, JSON.stringify([iq1.key, iq1.rate, iq1.upper_rate, iq1.lower_rate, iq2.rate, iq2.upper_size]));
+  check('phân tích: ý bỏ trống không tính là chọn ngược', iq2.items[0].key === 'a' && iq2.items[0].opposite === 1 && iq2.items[0].opposite_upper === 1 && iq2.items[1].opposite === 0, JSON.stringify(iq2.items));
+  check('phân tích: gộp 0,5 và 0.5', iq3.correct === 1 && iq3.wrong.length === 1 && iq3.wrong[0].count === 2, JSON.stringify([iq3.correct, iq3.wrong]));
+  const onlyA = await analysis(iA.id);
+  const onlyB = await analysis(iB.id);
+  check('phân tích: lọc theo lớp', onlyA.students === 3 && onlyA.questions[0].choices.blank.all === 0 && onlyB.students === 1, JSON.stringify([onlyA.students, onlyB.students]));
+
+  must(await tI.rpc('save_exam', { p_exam: { ...iExam, id: examI, questions: [
+    ...iQuestions.map((q, i) => ({ ...q, id: iIds[i] })),
+    { type: 'multiple_choice', points: 1, body: { text: 'Câu thêm sau', options: ['1', '2', '3', '4'] }, answer: 'A' },
+  ] } }), 'add question I');
+  const added = (await analysis()).questions.at(-1);
+  check('phân tích: câu thêm sau không tính người chưa thấy', added.students === 0 && added.rate === null, JSON.stringify(added));
+  await expectError('phân tích: giáo viên khác không xem được', tB.rpc('item_analysis', { p_exam_id: examI }), 'not_found');
+  await expectError('phân tích: học sinh không xem được', p1.rpc('item_analysis', { p_exam_id: examI }), 'not_found');
+  await expectError('phân tích: chưa đăng nhập không gọi được', mk().rpc('item_analysis', { p_exam_id: examI }), 'permission denied');
+  await admin.auth.admin.deleteUser(uidI);
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);
