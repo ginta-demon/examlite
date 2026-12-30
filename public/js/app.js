@@ -82,7 +82,7 @@ async function handleRoute() {
   const navStudent = document.getElementById('nav-student');
   const navAdmin = document.getElementById('nav-admin');
   const isAdminRoute = hash.startsWith('#admin');
-  const isStudentRoute = hash.startsWith('#student') || hash.startsWith('#exam-result');
+  const isStudentRoute = hash.startsWith('#student') || hash.startsWith('#exam-result') || hash.startsWith('#redo');
 
   if (navStudent && navAdmin) {
     navAdmin.classList.toggle('btn-primary', isAdminRoute);

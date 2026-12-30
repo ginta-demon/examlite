@@ -4,6 +4,10 @@
 const { createClient } = window.supabase;
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
+// Tài khoản học sinh không dùng email thật; miền .invalid không bao giờ nhận được thư
+const STUDENT_DOMAIN = '@hocsinh.examlite.invalid';
+const studentEmail = (username) => String(username || '').trim().toLowerCase() + STUDENT_DOMAIN;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let teacherClient = null;
@@ -57,6 +61,17 @@ const ERROR_MESSAGES = {
   invalid_answers: 'Dữ liệu bài làm không hợp lệ.',
   answers_too_large: 'Bài làm quá lớn để lưu.',
   question_id_conflict: 'Trùng mã câu hỏi. Hãy tải lại trang rồi thử lại.',
+  invalid_username: 'Tên đăng nhập gồm 3–32 ký tự: chữ không dấu, số, dấu chấm hoặc gạch; bắt đầu bằng chữ hoặc số.',
+  weak_password: 'Mật khẩu cần từ 6 đến 72 ký tự.',
+  username_taken: 'Tên đăng nhập này đã có người dùng. Hãy chọn tên khác.',
+  not_anonymous: 'Bạn đang đăng nhập rồi. Hãy đăng xuất trước khi tạo tài khoản mới.',
+  'Invalid login credentials': 'Sai email hoặc mật khẩu.',
+  wrong_student_login: 'Sai tên đăng nhập hoặc mật khẩu.',
+  'rate limit': 'Có quá nhiều lượt thử. Hãy đợi ít phút rồi thử lại.',
+  'Could not find the function': 'Chức năng này chưa sẵn sàng trên máy chủ. Hãy thử lại sau.',
+  redo_not_allowed: 'Đề này chưa cho phép làm lại câu sai.',
+  not_in_redo: 'Câu này không nằm trong danh sách câu cần sửa.',
+  invalid_reason: 'Lý do không hợp lệ.',
   not_found: 'Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.',
 };
 
@@ -81,6 +96,7 @@ export async function getTeacher() {
 }
 
 export async function signInTeacher(email, password) {
+  if (String(email || '').trim().toLowerCase().endsWith(STUDENT_DOMAIN)) throw new Error('not_teacher');
   const { data, error } = await teacher().auth.signInWithPassword({ email, password });
   if (error) throw error;
   return { uid: data.user.id, email: data.user.email };
@@ -382,6 +398,10 @@ export async function getItemAnalysis(examId, classId) {
   return unwrap(await teacher().rpc('item_analysis', { p_exam_id: examId, p_class_id: classId || null }));
 }
 
+export async function getRedoStats(examId, classId) {
+  return unwrap(await teacher().rpc('redo_stats', { p_exam_id: examId, p_class_id: classId || null }));
+}
+
 /* ==================== HỌC SINH (ẨN DANH) ==================== */
 
 // Tạo phiên ẩn danh nếu chưa có. Mỗi trình duyệt là một học sinh.
@@ -390,6 +410,42 @@ async function ensureStudent() {
   if (!data.session) {
     unwrap(await student().auth.signInAnonymously());
   }
+}
+
+export async function getStudentAccount() {
+  const { data } = await student().auth.getSession();
+  const email = data.session?.user?.email || '';
+  return email.endsWith(STUDENT_DOMAIN) ? { username: email.slice(0, -STUDENT_DOMAIN.length) } : null;
+}
+
+export async function createStudentAccount(username, password) {
+  await ensureStudent();
+  unwrap(await student().rpc('create_student_account', { p_username: username, p_password: password }));
+  // Lấy phiên mới để trình duyệt biết đây không còn là phiên ẩn danh
+  unwrap(await student().auth.refreshSession());
+}
+
+// Tạo tài khoản trống cho người khác dùng chung máy: tạo trên một phiên tạm rồi mới chuyển sang,
+// nên nếu không tạo được (trùng tên, mất mạng) thì phiên đang dùng trên máy vẫn còn nguyên
+export async function createSeparateStudentAccount(username, password) {
+  const temp = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { storageKey: 'examlite-new-student', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  unwrap(await temp.auth.signInAnonymously());
+  unwrap(await temp.rpc('create_student_account', { p_username: username, p_password: password }));
+  await signInStudent(username, password);
+}
+
+export async function signInStudent(username, password) {
+  const { error } = await student().auth.signInWithPassword({ email: studentEmail(username), password });
+  if (!error) return;
+  // Học sinh nhập tên đăng nhập chứ không nhập email như giáo viên
+  if (String(error.message).includes('Invalid login credentials')) throw new Error('wrong_student_login');
+  throw error;
+}
+
+export async function signOutStudent() {
+  await student().auth.signOut({ scope: 'local' });
 }
 
 export async function joinClass(code, name, info) {
@@ -402,7 +458,11 @@ export async function joinClass(code, name, info) {
 }
 
 export async function listMyAssignments() {
-  await ensureStudent();
+  // Chưa có phiên thì chưa vào lớp nào. Không tạo phiên ẩn danh chỉ để xem trang chủ:
+  // hết lượt tạo phiên thì người đã có tài khoản vẫn phải đăng nhập được
+  const { data, error } = await student().auth.getSession();
+  if (error) throw error;
+  if (!data.session) return [];
   return unwrap(await student().rpc('my_assignments'));
 }
 
@@ -426,4 +486,19 @@ export async function submitAttempt(attemptId) {
 export async function getResult(attemptId) {
   await ensureStudent();
   return unwrap(await student().rpc('get_result', { p_attempt_id: attemptId }));
+}
+
+export async function getRedo(attemptId) {
+  await ensureStudent();
+  return unwrap(await student().rpc('get_redo', { p_attempt_id: attemptId }));
+}
+
+export async function submitRedo(attemptId, questionId, answer) {
+  await ensureStudent();
+  return unwrap(await student().rpc('submit_redo', { p_attempt_id: attemptId, p_question_id: questionId, p_answer: answer }));
+}
+
+export async function setRedoReason(attemptId, questionId, reason) {
+  await ensureStudent();
+  unwrap(await student().rpc('set_redo_reason', { p_attempt_id: attemptId, p_question_id: questionId, p_reason: reason }));
 }

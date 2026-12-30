@@ -23,6 +23,7 @@ import {
   gradeAttempt,
   getExamStats,
   getItemAnalysis,
+  getRedoStats,
   getMyPlan,
   redeemLicense,
   requestPasswordReset,
@@ -52,7 +53,7 @@ import {
   csvCell,
   formatAnswerHtml
 } from './ui-helpers.js';
-import { itemAnalysisHtml } from './item-analysis-view.js';
+import { itemAnalysisHtml, redoStatsHtml } from './item-analysis-view.js';
 import { checkImportedQuestions, missingAnswerNumbers, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SHARED_AI_ENABLED } from './config.js';
@@ -2026,6 +2027,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       </div>
       <div id="score-box"></div>
       <div id="item-box"></div>
+      <div id="redo-stats-box"></div>
       <div id="stats-box" class="card muted">Đang tính thống kê...</div>
       <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
     </div>
@@ -2068,8 +2070,14 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
   const itemBox = tabContainer.querySelector('#item-box');
   let itemClassId = '';
   let itemRequest = 0;
+  const redoBox = tabContainer.querySelector('#redo-stats-box');
   const loadItemAnalysis = async () => {
     const request = ++itemRequest;
+    // Thống kê sửa sai là phần thêm: lỗi (ví dụ server chưa có chức năng này) thì chỉ ẩn đi
+    getRedoStats(examId, itemClassId).then(
+      (data) => { if (request === itemRequest) redoBox.innerHTML = redoStatsHtml(data); },
+      () => { if (request === itemRequest) redoBox.innerHTML = ''; },
+    );
     try {
       const [data, assignments] = await Promise.all([getItemAnalysis(examId, itemClassId), listAssignments(examId)]);
       if (request !== itemRequest) return; // đã có yêu cầu mới hơn
@@ -2126,6 +2134,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
                 <div class="muted" style="font-size:0.85rem; margin-top:0.2rem;">
                   ${submitted ? 'Nộp lúc: ' + formatDateTime(a.submitted_at) : 'Đang làm (chưa nộp)'}
                   ${a.tab_switches > 0 ? ` · <span style="color:#b45309;">⚠️ Rời tab ${a.tab_switches} lần</span>` : ''}
+                  <span data-redo-of="${escapeHtml(a.id)}"></span>
                 </div>
               </div>
               <div class="row" style="gap:0.6rem; align-items:center;">
@@ -2142,6 +2151,15 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       listEl.querySelectorAll('[data-open-attempt]').forEach((btn) => {
         btn.addEventListener('click', () => toggleAttemptDetail(listEl, btn.dataset.openAttempt, refresh));
       });
+
+      // Ghi "đã sửa x/y" trên lượt nộp đầu tiên của mỗi em, không phụ thuộc bộ lọc lớp ở trên
+      getRedoStats(examId, '').then((data) => {
+        data.attempts.forEach((row) => {
+          if (data.open === false && !row.fixed) return;
+          const el = listEl.querySelector('[data-redo-of="' + CSS.escape(row.attempt_id) + '"]');
+          if (el) el.textContent = ' · Đã sửa ' + row.fixed + '/' + row.wrong + ' câu sai';
+        });
+      }, () => {});
     }
   } catch (err) {
     tabContainer.querySelector('#attempt-list').innerHTML =

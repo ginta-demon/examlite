@@ -1,6 +1,7 @@
 // HTML cho khung "Phân tích câu hỏi" trên tab Bài nộp. Tên lớp và câu trả lời là dữ liệu người dùng nhập.
 import { escapeHtml } from './ui-helpers.js';
 import { analyzeItems, percent } from './item-analysis.js';
+import { REDO_REASONS } from './question-card.js';
 
 function detailRow(q) {
   const head = 'Câu ' + q.position;
@@ -50,4 +51,39 @@ export function itemAnalysisHtml(data, { classes, classId }) {
       </div>
       ${bodyHtml(data)}
     </div>`;
+}
+
+const SHOWN_REDO = 5;
+
+function redoRow(q) {
+  const counts = Object.entries(q.reasons || {});
+  const top = Math.max(0, ...counts.map(([, n]) => n));
+  const names = REDO_REASONS.filter(([value]) => top && q.reasons[value] === top).map(([, label]) => label);
+  const text = 'Câu ' + q.position + ': ' + q.wrong + ' em sai · ' + q.fixed + ' đã sửa được' +
+    (names.length ? ' · hay gặp nhất: ' + names.join(', ') + ' (' + top + ')' : '');
+  return '<div style="padding:0.25rem 0; overflow-wrap:anywhere;">' + escapeHtml(text) + '</div>';
+}
+
+// Khung "Sửa sai" trên tab Bài nộp: câu nhiều em sai lên đầu
+export function redoStatsHtml(data) {
+  const questions = [...data.questions].sort((a, b) => b.wrong - a.wrong || a.position - b.position);
+  if (!questions.length) return '';
+  const rest = questions.slice(SHOWN_REDO);
+  // Chưa mở cho làm lại thì "0 đã sửa được" sẽ bị hiểu là học sinh không làm
+  const locked = data.open === false && questions.every((q) => !q.fixed && !Object.keys(q.reasons || {}).length);
+  if (locked) {
+    return '<div class="card stack" id="redo-stats">' +
+      '<h3 style="margin:0;">Sửa sai</h3>' +
+      '<div class="muted">Học sinh chưa được làm lại câu sai của đề này. Chức năng mở khi đề hiện đầy đủ đáp án, ' +
+      'hoặc khi đề hiện đúng/sai từng câu và mọi lượt giao đã đóng.</div>' +
+    '</div>';
+  }
+  return '<div class="card stack" id="redo-stats">' +
+    '<h3 style="margin:0;">Sửa sai</h3>' +
+    '<div class="muted" style="font-size:0.9rem;">Theo lượt nộp đầu tiên của mỗi học sinh. "Đã sửa được" là đã làm lại đúng sau lượt đó.</div>' +
+    '<div>' + questions.slice(0, SHOWN_REDO).map(redoRow).join('') + '</div>' +
+    (rest.length
+      ? '<details><summary style="cursor:pointer; font-weight:600; color:#2563eb;">Còn ' + rest.length + ' câu</summary>' + rest.map(redoRow).join('') + '</details>'
+      : '') +
+  '</div>';
 }
