@@ -257,6 +257,11 @@
   touch-action: none;
   }
   
+  /* "Mở câu này" cuộn tới thẻ câu hỏi: chừa chỗ cho thanh header cố định */
+  #staging-questions-list [data-q-index] {
+  scroll-margin-top: 5rem;
+  }
+
   /* Header & Navigation */
   .site-header,
   .topbar {
