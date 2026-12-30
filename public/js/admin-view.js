@@ -22,6 +22,7 @@ import {
   getAttemptDetail,
   gradeAttempt,
   getExamStats,
+  getItemAnalysis,
   getMyPlan,
   redeemLicense,
   requestPasswordReset,
@@ -51,6 +52,7 @@ import {
   csvCell,
   formatAnswerHtml
 } from './ui-helpers.js';
+import { itemAnalysisHtml } from './item-analysis-view.js';
 import { checkImportedQuestions, missingAnswerNumbers, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SHARED_AI_ENABLED } from './config.js';
@@ -611,10 +613,14 @@ async function renderAdminDashboard(container, admin) {
 }
 
 // Cảnh báo khi đóng hoặc tải lại trang mà đề đang soạn có thay đổi chưa lưu
-window.addEventListener('beforeunload', (event) => {
+function hasUnsavedDraft() {
   const draft = adminState.editingExam;
   const baseline = adminState.draftBaseline;
-  if (!draft || baseline?.draft !== draft || JSON.stringify(draft) === baseline.json) return;
+  return Boolean(draft) && baseline?.draft === draft && JSON.stringify(draft) !== baseline.json;
+}
+
+window.addEventListener('beforeunload', (event) => {
+  if (!hasUnsavedDraft()) return;
   event.preventDefault();
   event.returnValue = '';
 });
@@ -631,6 +637,24 @@ function createEmptyExamDraft() {
     resultVisibility: 'full',
     questions: []
   };
+}
+
+function openExamInEditor(exam) {
+  adminState.editingExam = structuredClone(exam);
+  adminState.pdfPages = [];
+  adminState.expectedCount = null;
+  adminState.aiSuggestions = new Map();
+  adminState.activeTab = 'editor';
+}
+
+async function openQuestionInEditor(exam, questionId, rootContainer, admin) {
+  if (!exam) return;
+  if (hasUnsavedDraft() && !window.confirm('Đề đang soạn có thay đổi chưa lưu. Bỏ thay đổi và mở câu này?')) return;
+  openExamInEditor(exam);
+  adminState.checkOnlyIssues = false;
+  await renderAdminDashboard(rootContainer, admin);
+  const index = adminState.editingExam.questions.findIndex((q) => q.id === questionId);
+  document.querySelector(`#staging-questions-list [data-q-index="${index}"]`)?.scrollIntoView({ block: 'start' });
 }
 
 function renderExamsTab(tabContainer, exams, rootContainer, admin) {
@@ -688,11 +712,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
     btn.addEventListener('click', () => {
       const found = exams.find((x) => x.id === btn.dataset.editExam);
       if (found) {
-        adminState.editingExam = structuredClone(found);
-        adminState.pdfPages = [];
-    adminState.expectedCount = null;
-    adminState.aiSuggestions = new Map();
-        adminState.activeTab = 'editor';
+        openExamInEditor(found);
         renderAdminDashboard(rootContainer, admin);
       }
     });
@@ -2005,6 +2025,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         </div>
       </div>
       <div id="score-box"></div>
+      <div id="item-box"></div>
       <div id="stats-box" class="card muted">Đang tính thống kê...</div>
       <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
     </div>
@@ -2043,8 +2064,34 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
     `;
   };
 
+  // Phân tích câu hỏi tải riêng: lỗi ở đây không làm hỏng phần còn lại của tab
+  const itemBox = tabContainer.querySelector('#item-box');
+  let itemClassId = '';
+  let itemRequest = 0;
+  const loadItemAnalysis = async () => {
+    const request = ++itemRequest;
+    try {
+      const [data, assignments] = await Promise.all([getItemAnalysis(examId, itemClassId), listAssignments(examId)]);
+      if (request !== itemRequest) return; // đã có yêu cầu mới hơn
+      const classes = assignments.map((a) => ({ id: a.class_id, name: a.classes?.name || '' }));
+      itemBox.innerHTML = itemAnalysisHtml(data, { classes, classId: itemClassId });
+      itemBox.querySelector('#item-class')?.addEventListener('change', (e) => {
+        itemClassId = e.target.value;
+        loadItemAnalysis();
+      });
+      itemBox.querySelectorAll('[data-open-question]').forEach((btn) => {
+        btn.addEventListener('click', () => openQuestionInEditor(exams.find((x) => x.id === examId), btn.dataset.openQuestion, rootContainer, admin));
+      });
+    } catch (err) {
+      if (request !== itemRequest) return;
+      itemBox.innerHTML = '<div class="card muted">Chưa tải được phân tích câu hỏi: ' + escapeHtml(friendlyError(err)) + '</div>';
+    }
+  };
+  loadItemAnalysis();
+
   // Sau khi chấm tự luận: điểm trên màn hình và trong file xuất phải là điểm mới
   const refresh = async () => {
+    loadItemAnalysis();
     const [attempts, stats] = await Promise.all([listAttempts(examId), getExamStats(examId)]);
     attemptsCache = attempts;
     statsCache = stats;

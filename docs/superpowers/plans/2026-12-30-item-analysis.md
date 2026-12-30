@@ -123,7 +123,7 @@ await expectError('chưa đăng nhập không gọi được', mk().rpc('item_an
 - Produces: `itemAnalysisHtml(data: ItemData, { classes: [{id, name}], classId: string }): string`; nút `[data-open-question="<questionId>"]`; `<select id="item-class">` khi có hơn 1 lớp.
 
 Chữ trên giao diện: `Phân tích câu hỏi`; `Tính trên {n} học sinh, mỗi em lượt nộp đầu tiên.`; `Cần xem lại ({k})`; `Câu cả lớp làm yếu nhất: 37 (12%), …`; `Mở câu này`; `Chi tiết từng câu` (`<details>`); `Chưa có học sinh nào nộp bài.`
-Dòng chi tiết: `Câu 12 · đúng 31% · A 4 · B 18 · C ✓ 9 · D 2 · bỏ trống 1`; Đúng/Sai: `ý a: 3 em ngược`; trả lời ngắn: `đúng 3 · "0,5" 14`.
+Dòng chi tiết: `Câu 12 · đúng 31% · A 4 · B 18 · C ✓ 9 · D 2 · bỏ trống 1`; Đúng/Sai: `ý a: 3 em ngược`; trả lời ngắn: `3 em đúng · "0,5" 14`.
 
 - [ ] **Step 1:** Test `itemAnalysisHtml`: câu sai `<img src=x onerror=alert(1)>` không sinh thẻ `<img`; `students: 0` ra câu "Chưa có học sinh nào nộp bài."; phương án đúng có `✓`.
 - [ ] **Step 2:** `npm run test:unit`: FAIL.

@@ -325,6 +325,32 @@ test('phân tích: cảnh báo xếp theo câu, 3 câu yếu nhất, bỏ câu k
   assert.deepEqual(weakest, [{ questionId: 'q3', position: 3, rate: 0.2 }, { questionId: 'q4', position: 4, rate: 0.2 }, { questionId: 'q2', position: 2, rate: 0.5 }]);
 });
 
+test('phân tích: khung hiển thị thoát HTML, đánh dấu đáp án, chọn lớp, và báo khi chưa ai nộp', async () => {
+  const { itemAnalysisHtml } = await load('item-analysis-view.js');
+  const attack = '<img src=x onerror=alert(1)>';
+  const data = { students: 12, questions: [
+    mcItem({ upper: { B: 2, C: 1 }, students: 12 }),
+    { question_id: 'q"2', position: 2, type: 'short_answer', students: 12, upper_size: 4, rate: 0.25, upper_rate: 0.5, lower_rate: 0, key: '1/3', correct: 3, wrong: [{ answer: attack, count: 8 }] },
+    { question_id: 'q3', position: 3, type: 'true_false', students: 12, upper_size: 4, rate: 0.6, upper_rate: 0.8, lower_rate: 0.4, items: [{ key: 'a', answer: true, opposite: 3, opposite_upper: 0 }] },
+    { question_id: 'q4', position: 4, type: 'short_answer', students: 0, upper_size: 0, rate: null, upper_rate: null, lower_rate: null, key: '1', correct: 0, wrong: [] },
+  ] };
+  const html = itemAnalysisHtml(data, { classes: [{ id: 'c1', name: '12A' }, { id: 'c2', name: attack }], classId: 'c2' });
+  assert.ok(!html.includes('<img'), 'không được có thẻ img');
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(html.includes('Tính trên 12 học sinh, mỗi em lượt nộp đầu tiên.'));
+  assert.ok(html.includes('Cần xem lại (2)'));
+  assert.ok(html.includes('data-open-question="q1"') && html.includes('data-open-question="q&quot;2"'));
+  assert.ok(html.includes('Câu cả lớp làm yếu nhất: 2 (25%), 1 (50%), 3 (60%)'));
+  assert.ok(html.includes('Câu 1 · đúng 50% · A 0 · B 2 · C ✓ 1 · D 0 · bỏ trống 0'));
+  assert.ok(html.includes('Câu 3 · đúng 60% · ý a: 3 em ngược'));
+  assert.ok(html.includes('Câu 4 · chưa có học sinh làm'));
+  assert.ok(html.includes('đúng 25% · 3 em đúng · &quot;&lt;img'));
+  assert.match(html, /<option value="c2" selected>/);
+  const empty = itemAnalysisHtml({ students: 0, questions: [] }, { classes: [{ id: 'c1', name: '12A' }], classId: '' });
+  assert.ok(empty.includes('Chưa có học sinh nào nộp bài.'));
+  assert.ok(!empty.includes('id="item-class"') && !empty.includes('Cần xem lại'));
+});
+
 test('bản lưu đáp án chưa gửi: ghi, đọc, xóa, và không làm hỏng khi bộ nhớ lỗi', async () => {
   const { keepUnsent, readUnsent, dropUnsent } = await load('answer-backup.js');
   const data = new Map();
