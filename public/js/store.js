@@ -65,7 +65,8 @@ const ERROR_MESSAGES = {
   weak_password: 'Mật khẩu cần từ 6 đến 72 ký tự.',
   username_taken: 'Tên đăng nhập này đã có người dùng. Hãy chọn tên khác.',
   not_anonymous: 'Bạn đang đăng nhập rồi. Hãy đăng xuất trước khi tạo tài khoản mới.',
-  'Invalid login credentials': 'Sai tên đăng nhập hoặc mật khẩu.',
+  'Invalid login credentials': 'Sai email hoặc mật khẩu.',
+  wrong_student_login: 'Sai tên đăng nhập hoặc mật khẩu.',
   'rate limit': 'Có quá nhiều lượt thử. Hãy đợi ít phút rồi thử lại.',
   'Could not find the function': 'Chức năng này chưa sẵn sàng trên máy chủ. Hãy thử lại sau.',
   redo_not_allowed: 'Đề này chưa cho phép làm lại câu sai.',
@@ -424,8 +425,23 @@ export async function createStudentAccount(username, password) {
   unwrap(await student().auth.refreshSession());
 }
 
+// Tạo tài khoản trống cho người khác dùng chung máy: tạo trên một phiên tạm rồi mới chuyển sang,
+// nên nếu không tạo được (trùng tên, mất mạng) thì phiên đang dùng trên máy vẫn còn nguyên
+export async function createSeparateStudentAccount(username, password) {
+  const temp = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { storageKey: 'examlite-new-student', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  unwrap(await temp.auth.signInAnonymously());
+  unwrap(await temp.rpc('create_student_account', { p_username: username, p_password: password }));
+  await signInStudent(username, password);
+}
+
 export async function signInStudent(username, password) {
-  unwrap(await student().auth.signInWithPassword({ email: studentEmail(username), password }));
+  const { error } = await student().auth.signInWithPassword({ email: studentEmail(username), password });
+  if (!error) return;
+  // Học sinh nhập tên đăng nhập chứ không nhập email như giáo viên
+  if (String(error.message).includes('Invalid login credentials')) throw new Error('wrong_student_login');
+  throw error;
 }
 
 export async function signOutStudent() {
@@ -442,7 +458,11 @@ export async function joinClass(code, name, info) {
 }
 
 export async function listMyAssignments() {
-  await ensureStudent();
+  // Chưa có phiên thì chưa vào lớp nào. Không tạo phiên ẩn danh chỉ để xem trang chủ:
+  // hết lượt tạo phiên thì người đã có tài khoản vẫn phải đăng nhập được
+  const { data, error } = await student().auth.getSession();
+  if (error) throw error;
+  if (!data.session) return [];
   return unwrap(await student().rpc('my_assignments'));
 }
 

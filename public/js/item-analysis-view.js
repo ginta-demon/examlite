@@ -69,6 +69,15 @@ export function redoStatsHtml(data) {
   const questions = [...data.questions].sort((a, b) => b.wrong - a.wrong || a.position - b.position);
   if (!questions.length) return '';
   const rest = questions.slice(SHOWN_REDO);
+  // Chưa mở cho làm lại thì "0 đã sửa được" sẽ bị hiểu là học sinh không làm
+  const locked = data.open === false && questions.every((q) => !q.fixed && !Object.keys(q.reasons || {}).length);
+  if (locked) {
+    return '<div class="card stack" id="redo-stats">' +
+      '<h3 style="margin:0;">Sửa sai</h3>' +
+      '<div class="muted">Học sinh chưa được làm lại câu sai của đề này. Chức năng mở khi đề hiện đầy đủ đáp án, ' +
+      'hoặc khi đề hiện đúng/sai từng câu và mọi lượt giao đã đóng.</div>' +
+    '</div>';
+  }
   return '<div class="card stack" id="redo-stats">' +
     '<h3 style="margin:0;">Sửa sai</h3>' +
     '<div class="muted" style="font-size:0.9rem;">Theo lượt nộp đầu tiên của mỗi học sinh. "Đã sửa được" là đã làm lại đúng sau lượt đó.</div>' +

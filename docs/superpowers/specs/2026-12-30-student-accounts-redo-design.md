@@ -12,11 +12,13 @@ Học sinh làm lại đúng những câu mình sai và ghi lý do; giáo viên 
 - Tên đăng nhập + mật khẩu, không email, không số điện thoại. Tên 3–32 ký tự `a-z 0-9 . _ -`, bắt đầu bằng chữ hoặc số, không phân biệt hoa thường. Mật khẩu 6–72 ký tự.
 - "Tạo tài khoản" nâng chính phiên ẩn danh đang dùng thành tài khoản, nên lịch sử giữ nguyên. "Đăng nhập" trên máy khác thấy lại lớp, đề và kết quả. "Đăng xuất" cho máy dùng chung.
 - Không có khôi phục mật khẩu ở bản này; màn hình tạo tài khoản nói rõ.
+- Máy đã có bài làm chưa gắn tài khoản: khi tạo tài khoản phải chọn "đó là bài của tôi" hoặc "tạo tài khoản trống", không chọn sẵn.
+- Trang chủ không tự tạo phiên ẩn danh, chỉ tạo khi vào lớp; hết lượt tạo phiên vẫn đăng nhập được.
 
 ## Sửa sai
 
 - Nút "Làm lại N câu sai" trên trang kết quả. Câu tự luận không tính; bỏ trống tính là sai.
-- Cho phép khi giáo viên công bố đúng/sai từng câu **và** (công bố lời giải, **hoặc** mọi lượt giao của đề đó đã đóng). Đề chỉ công bố điểm thì không bao giờ.
+- Cho phép khi giáo viên công bố đúng/sai từng câu **và** (công bố lời giải, **hoặc** mọi lượt giao của đề đó đã đóng và không còn lượt nào đang làm dở). Đề chỉ công bố điểm thì không bao giờ. Khi chưa cho làm lại, tab Bài nộp nói rõ thay vì ghi "0 đã sửa được".
 - Mỗi câu: trả lời lại, server chấm, báo đúng/sai. Đúng rồi thì ghi "đã sửa"; lời giải chỉ hiện nếu đề công bố lời giải.
 - Lý do sai (tùy chọn): Ẩu · Chưa biết làm · Đọc nhầm đề · Hết giờ.
 - Giáo viên (tab Bài nộp): theo lượt nộp đầu tiên của mỗi học sinh, mỗi câu có số em sai, số em đã sửa, lý do nhiều nhất; mỗi bài nộp đầu tiên ghi "Đã sửa x/y".

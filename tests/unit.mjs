@@ -418,6 +418,15 @@ test('thống kê sửa sai cho giáo viên: câu sai nhiều trước, kèm s�
   assert.ok(many.includes('<details') && many.includes('Còn 3 câu'), many);
 });
 
+test('thống kê sửa sai: đề chưa cho làm lại thì nói rõ, không ghi "0 đã sửa được"', async () => {
+  const { redoStatsHtml } = await load('item-analysis-view.js');
+  const questions = [{ question_id: 'a', position: 3, wrong: 18, fixed: 0, reasons: {} }];
+  const locked = redoStatsHtml({ open: false, questions, attempts: [] });
+  assert.ok(locked.includes('chưa được làm lại') && !locked.includes('đã sửa được'), locked);
+  const wasOpen = redoStatsHtml({ open: false, questions: [{ ...questions[0], fixed: 2 }], attempts: [] });
+  assert.ok(wasOpen.includes('2 đã sửa được'), wasOpen);
+});
+
 test('tài khoản học sinh: kiểm tra tên, mật khẩu và thanh tài khoản không chèn được HTML', async () => {
   const { checkAccountInput, accountBarHtml } = await load('student-account.js');
   assert.equal(checkAccountInput('  An.Nguyen ', 'matkhau', 'matkhau'), '');

@@ -37,12 +37,25 @@ function field(id, label, type, autocomplete) {
     '<input type="' + type + '" id="' + id + '" required autocomplete="' + autocomplete + '" autocapitalize="none" spellcheck="false" maxlength="72"></div>';
 }
 
-function accountFormHtml(mode) {
+// Máy đã có bài làm chưa gắn tài khoản: hỏi rõ bài đó của ai, không chọn sẵn
+function workChoiceHtml(ownerName) {
+  const option = (value, text) => '<label style="display:flex;gap:0.5rem;align-items:flex-start;">' +
+    '<input type="radio" name="account-work" value="' + value + '" style="margin-top:0.25rem;"><span>' + text + '</span></label>';
+  return '<fieldset class="stack" style="border:1px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:0.75rem;margin:0;">' +
+    '<legend style="font-weight:600;">Máy này đang có bài làm' +
+      (ownerName ? ' của <span style="overflow-wrap:anywhere;">' + escapeHtml(ownerName) + '</span>' : '') + '</legend>' +
+    option('keep', 'Đó là bài của tôi: giữ trong tài khoản mới.') +
+    option('fresh', 'Không phải của tôi: tạo tài khoản trống. Các bài đó sẽ không còn xem được trên máy này.') +
+  '</fieldset>';
+}
+
+function accountFormHtml(mode, hasWork, ownerName) {
   const creating = mode === 'create';
   return '<form id="account-form" class="stack" data-mode="' + mode + '" style="max-width:420px;" novalidate>' +
     '<h3 style="margin:0;">' + (creating ? 'Tạo tài khoản' : 'Đăng nhập') + '</h3>' +
     field('account-username', 'Tên đăng nhập', 'text', 'username') +
     field('account-password', 'Mật khẩu', 'password', creating ? 'new-password' : 'current-password') +
+    (creating && hasWork ? workChoiceHtml(ownerName) : '') +
     (creating
       ? field('account-confirm', 'Nhập lại mật khẩu', 'password', 'new-password') +
         '<p class="muted" style="margin:0;font-size:0.85rem;">Hãy ghi nhớ mật khẩu: hiện chưa có cách lấy lại khi quên. ' +
@@ -52,9 +65,10 @@ function accountFormHtml(mode) {
   '</form>';
 }
 
-// api: { createStudentAccount, signInStudent, signOutStudent, friendlyError }
+// api: { createStudentAccount, createSeparateStudentAccount, signInStudent, signOutStudent, friendlyError }
 // hasWork: phiên ẩn danh hiện tại đã có lớp/bài làm (đăng nhập tài khoản khác sẽ không mang theo)
-export function bindAccountBar(container, { api, account, hasWork, onChange }) {
+// ownerName: họ tên đã dùng để vào lớp trên máy này
+export function bindAccountBar(container, { api, account, hasWork, ownerName, onChange }) {
   const box = container.querySelector('#account-form-box');
   if (!box) return;
 
@@ -79,7 +93,7 @@ export function bindAccountBar(container, { api, account, hasWork, onChange }) {
         box.innerHTML = '';
         return;
       }
-      box.innerHTML = accountFormHtml(mode);
+      box.innerHTML = accountFormHtml(mode, hasWork, ownerName);
       bindForm(box.querySelector('#account-form'), mode);
       box.querySelector('#account-username').focus();
     });
@@ -99,6 +113,12 @@ export function bindAccountBar(container, { api, account, hasWork, onChange }) {
         showToast(problem, 'error');
         return;
       }
+      const work = form.querySelector('input[name="account-work"]:checked')?.value;
+      if (mode === 'create' && hasWork && !work) {
+        showToast('Hãy chọn các bài trên máy này có phải của bạn không.', 'error');
+        return;
+      }
+      const fresh = work === 'fresh';
       if (mode === 'login' && hasWork && !window.confirm(
         'Máy này đang có bài làm chưa gắn với tài khoản nào. Đăng nhập tài khoản khác thì các bài đó sẽ không còn xem được. Tiếp tục đăng nhập?')) {
         return;
@@ -106,10 +126,12 @@ export function bindAccountBar(container, { api, account, hasWork, onChange }) {
       const submit = form.querySelector('button[type="submit"]');
       submit.disabled = true;
       try {
-        if (mode === 'create') await api.createStudentAccount(username, password);
-        else await api.signInStudent(username, password);
-        showToast(mode === 'create' ? 'Đã tạo tài khoản. Bài làm trên máy này được giữ nguyên.' : 'Đã đăng nhập.', 'success');
-        await onChange(mode);
+        if (mode !== 'create') await api.signInStudent(username, password);
+        else if (fresh) await api.createSeparateStudentAccount(username, password);
+        else await api.createStudentAccount(username, password);
+        showToast(mode !== 'create' ? 'Đã đăng nhập.'
+          : work === 'keep' ? 'Đã tạo tài khoản. Bài làm trên máy này được giữ nguyên.' : 'Đã tạo tài khoản.', 'success');
+        await onChange(fresh ? 'create-fresh' : mode);
       } catch (err) {
         showToast(api.friendlyError(err), 'error');
         submit.disabled = false;

@@ -3,7 +3,7 @@
 import {
   joinClass, listMyAssignments, startAttempt, saveProgress,
   logTabSwitch, submitAttempt, getResult, friendlyError, getRedo,
-  getStudentAccount, createStudentAccount, signInStudent, signOutStudent,
+  getStudentAccount, createStudentAccount, createSeparateStudentAccount, signInStudent, signOutStudent,
 } from './store.js';
 import { accountBarHtml, bindAccountBar } from './student-account.js';
 import { renderRedoPage } from './redo-view.js';
@@ -177,9 +177,11 @@ async function renderHome(container, inviteCode = '') {
   '</div>';
 
   bindAccountBar(container, {
-    api: { createStudentAccount, signInStudent, signOutStudent, friendlyError },
+    api: { createStudentAccount, createSeparateStudentAccount, signInStudent, signOutStudent, friendlyError },
     account,
-    hasWork: items.length > 0,
+    // Đã vào lớp nhưng chưa có đề nào đang mở cũng là có dữ liệu trên máy
+    hasWork: items.length > 0 || Boolean(profile.name),
+    ownerName: profile.name || '',
     onChange: async (action) => {
       // Máy dùng chung: không để họ tên của người trước lại cho người sau
       if (action !== 'create') {
@@ -309,7 +311,10 @@ function renderTaking(container) {
   container.innerHTML = '<div class="stack exam-taking-root">' +
     '<div class="card row-between exam-taking-head">' +
       '<div><h2 class="exam-taking-title">' + escapeHtml(run.title) + '</h2>' +
-        '<div class="muted" style="font-size:0.85rem;">Thí sinh: <strong>' + escapeHtml(run.studentName) + '</strong> · <span id="save-status">Bài làm được lưu tự động</span></div></div>' +
+        '<div class="muted" style="font-size:0.85rem;">' +
+          // Đăng nhập trên máy khác thì máy này chưa lưu họ tên
+          (run.studentName ? 'Thí sinh: <strong>' + escapeHtml(run.studentName) + '</strong> · ' : '') +
+          '<span id="save-status">Bài làm được lưu tự động</span></div></div>' +
       '<div class="row" style="gap:0.75rem;align-items:center;">' +
         '<div id="student-timer" style="padding:0.4rem 0.85rem;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;font-weight:800;font-size:1.1rem;color:#1d4ed8;font-variant-numeric:tabular-nums;">⏱️ --:--</div>' +
         '<button type="button" class="btn btn-primary" id="btn-submit-exam">Nộp bài</button>' +

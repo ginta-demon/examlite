@@ -42,14 +42,17 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 ## 3. Kiến trúc và bảo mật
 
 - Đáp án và lời giải nằm ở bảng `question_keys`. RLS chỉ cho giáo viên sở hữu đề đọc bảng này.
-- Học sinh không đọc trực tiếp bảng nào. Mọi thao tác đi qua RPC: `join_class`, `my_assignments`, `start_attempt`, `save_progress`, `submit_attempt`, `get_result`.
+- Học sinh không đọc trực tiếp bảng nào. Mọi thao tác đi qua RPC: `join_class`, `my_assignments`, `start_attempt`, `save_progress`, `submit_attempt`, `get_result`, `create_student_account`, `get_redo`, `submit_redo`, `set_redo_reason`.
 - Điểm được chấm trên server (`grade_question`, `submit_attempt`). Trình duyệt học sinh không gửi điểm.
 - Mỗi giáo viên chỉ thấy lớp, đề và bài nộp của mình (RLS theo `teacher_id`).
 - Hàm nội bộ đã bị thu hồi quyền EXECUTE khỏi `anon` và `authenticated`; chỉ các RPC cần thiết được cấp quyền.
+- Tài khoản học sinh (tên đăng nhập + mật khẩu, không email) là tùy chọn. `create_student_account` nâng phiên ẩn danh thành tài khoản bằng cách ghi vào `auth.users` và `auth.identities`, nên cần kiểm tra lại khi Supabase đổi cấu trúc các bảng này.
+- "Làm lại câu sai" chỉ mở khi đề công bố lời giải, hoặc đề công bố đúng/sai từng câu và mọi lượt giao đã đóng, không còn ai đang làm. Nếu giáo viên mở lại đề sau đó, học sinh có thể đã biết đáp án.
 
 ## 4. Giới hạn đã biết (giai đoạn 1)
 
-- Lượt làm bài gắn với phiên ẩn danh của trình duyệt. Xóa dữ liệu trình duyệt hoặc đổi máy sẽ được tính như học sinh mới và có thể làm thêm lượt. Cần tài khoản học sinh để khóa chặt giới hạn lượt (giai đoạn sau).
+- Không đăng nhập thì lượt làm bài gắn với phiên ẩn danh của trình duyệt: xóa dữ liệu trình duyệt hoặc đổi máy được tính như học sinh mới và có thể làm thêm lượt. Tài khoản học sinh không bắt buộc nên giới hạn lượt chưa được khóa chặt.
+- Tài khoản học sinh chưa có khôi phục mật khẩu và chưa tự xóa được.
 - Hình ảnh đề thi đang lưu dạng base64 trong database. Nên chuyển sang Supabase Storage khi dữ liệu lớn lên.
 - Chống gian lận: ghi nhận số lần rời tab và trộn đề theo từng lượt làm; không chặn rời tab, không giám sát camera.
 - Đề in ra có tối đa 8 mã; chưa chấm phiếu trắc nghiệm giấy bằng ảnh.
@@ -79,6 +82,8 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 public/                 frontend tĩnh (index.html, privacy.html, terms.html, css, js)
 public/js/store.js      lớp truy cập dữ liệu (Supabase client + RPC)
 public/js/student-view.js  học sinh: vào lớp, làm bài, kết quả
+public/js/student-account.js  tạo tài khoản, đăng nhập, đăng xuất phía học sinh
+public/js/redo-view.js     làm lại câu sai
 public/js/admin-view.js    giáo viên: đề, lớp, giao đề, bài nộp, thống kê
 supabase/migrations/    schema, RLS, hàm chấm điểm và RPC
 supabase/config.toml    cấu hình Supabase local

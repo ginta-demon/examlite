@@ -544,7 +544,7 @@ async function main() {
   check('tài khoản: máy khác xem được kết quả cũ', !(await dev2.rpc('get_result', { p_attempt_id: a1.attempt_id })).error);
   check('tài khoản: sai mật khẩu bị từ chối', !!(await mk().auth.signInWithPassword({ email, password: 'sai-mat-khau' })).error);
   check('tài khoản: không trở thành giáo viên', must(await admin.from('teachers').select('id').eq('id', uid1), 'teacher row S').length === 0);
-  await expectError('tài khoản: học sinh không lưu được đề', dev2.rpc('save_exam', { p_exam: { title: 'x', questions: [] } }), '');
+  await expectError('tài khoản: học sinh không lưu được đề', dev2.rpc('save_exam', { p_exam: { title: 'x', questions: [] } }), 'exams_teacher_id_fkey');
   check('tài khoản: học sinh không đọc được đáp án', (await dev2.from('question_keys').select('question_id')).data.length === 0);
   await admin.auth.admin.deleteUser(uid1);
   await admin.auth.admin.deleteUser(uidTS);
@@ -610,6 +610,7 @@ async function main() {
     const stats = await statsOf();
     const statMc = stats.questions.find((x) => x.question_id === q.multiple_choice);
     const statTf = stats.questions.find((x) => x.question_id === q.true_false);
+    check('thống kê sửa sai: đề công bố lời giải thì đang mở', stats.open === true);
     check('thống kê sửa sai theo câu', stats.questions.length === 2 && statMc.wrong === 1 && statMc.fixed === 1 && statMc.reasons.careless === 1 && statTf.wrong === 1 && statTf.fixed === 0, JSON.stringify(stats));
     check('thống kê sửa sai theo bài nộp', stats.attempts.length === 1 && stats.attempts[0].attempt_id === first && stats.attempts[0].wrong === 2 && stats.attempts[0].fixed === 1, JSON.stringify(stats.attempts));
     const otherClass = await statsOf(cls2.id);
@@ -630,8 +631,15 @@ async function main() {
     check('sửa sai: đề chưa đóng và ẩn lời giải thì chưa cho làm lại', hidden.allowed === false && hidden.items.length === 0, JSON.stringify(hidden));
     await expectError('sửa sai: không dò đáp án khi đề chưa đóng', answer(hs, first, q.multiple_choice, 'B'), 'redo_not_allowed');
     await expectError('sửa sai: không ghi lý do khi chưa cho làm lại', hs.rpc('set_redo_reason', { p_attempt_id: first, p_question_id: q.multiple_choice, p_reason: 'time' }), 'redo_not_allowed');
+    check('thống kê sửa sai: báo đề đang chưa cho làm lại', (await statsOf()).open === false);
+    // Giáo viên đóng đề sớm khi còn bạn đang làm dở: hạn của lượt đó không rút ngắn theo
+    must(await hs2.rpc('join_class', { p_code: cls.join_code, p_name: 'Còn Đang Thi', p_info: '' }), 'join R2');
+    const busy = must(await hs2.rpc('start_attempt', { p_assignment_id: asg }), 'start busy').attempt_id;
     must(await tR.from('exam_assignments').update({ closes_at: past }).eq('id', asg), 'close');
-    check('sửa sai: đề đã đóng thì cho làm lại', (await allowed()).allowed === true);
+    check('sửa sai: còn bạn đang làm dở thì chưa cho dò đáp án', (await allowed()).allowed === false && (await statsOf()).open === false);
+    await expectError('sửa sai: không trả lời lại khi còn bạn đang thi', answer(hs, first, q.multiple_choice, 'B'), 'redo_not_allowed');
+    must(await hs2.rpc('submit_attempt', { p_attempt_id: busy }), 'submit busy');
+    check('sửa sai: đề đã đóng và không còn ai đang làm thì cho', (await allowed()).allowed === true && (await statsOf()).open === true);
     const asg2 = must(await tR.rpc('assign_exam', { p_exam_id: exam, p_class_id: cls2.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 1 }), 'assign R2');
     check('sửa sai: còn lớp khác đang làm thì chưa cho', (await allowed()).allowed === false, asg2);
     must(await tR.from('exam_assignments').delete().eq('id', asg2), 'unassign');

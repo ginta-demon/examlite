@@ -28,19 +28,34 @@ language sql stable set search_path = public, pg_temp as $$
 $$;
 
 -- Chỉ cho làm lại khi việc báo đúng/sai không giúp ai dò ra đáp án:
--- đề đã công bố lời giải, hoặc mọi đợt giao đề đã đóng. Đề chỉ hiện điểm thì không bao giờ.
-create or replace function public._redo_allowed(p_attempt uuid) returns boolean
+-- đề đã công bố lời giải, hoặc mọi đợt giao đề đã đóng và không còn ai đang làm.
+-- Đề chỉ hiện điểm thì không bao giờ.
+create or replace function public._redo_open(p_exam uuid) returns boolean
 language sql stable set search_path = public, pg_temp as $$
   select coalesce(e.show_item_results, true) and (
            coalesce(e.show_solutions_after_submit, true)
-           or not exists (
-             select 1 from public.exam_assignments o
-              where o.exam_id = e.id and (o.closes_at is null or o.closes_at > now() - interval '1 minute')
+           or (
+             not exists (
+               select 1 from public.exam_assignments o
+                where o.exam_id = e.id and (o.closes_at is null or o.closes_at > now() - interval '1 minute')
+             )
+             -- Đóng đề sớm không rút ngắn hạn của lượt đang làm
+             and not exists (
+               select 1 from public.attempts x
+                 join public.exam_assignments o on o.id = x.assignment_id
+                where o.exam_id = e.id and x.submitted_at is null and x.deadline > now() - interval '1 minute'
+             )
            )
          )
+    from public.exams e
+   where e.id = p_exam
+$$;
+
+create or replace function public._redo_allowed(p_attempt uuid) returns boolean
+language sql stable set search_path = public, pg_temp as $$
+  select public._redo_open(asg.exam_id)
     from public.attempts a
     join public.exam_assignments asg on asg.id = a.assignment_id
-    join public.exams e on e.id = asg.exam_id
    where a.id = p_attempt
 $$;
 
@@ -161,6 +176,7 @@ begin
       from wrong group by attempt_id
   )
   select jsonb_build_object(
+    'open', coalesce(public._redo_open(p_exam_id), false),
     'questions', coalesce((
       select jsonb_agg(jsonb_build_object(
                'question_id', p.question_id, 'position', p.position, 'wrong', p.wrong, 'fixed', p.fixed,
@@ -181,6 +197,7 @@ begin
 end $$;
 
 revoke execute on function public._wrong_questions(uuid) from public, anon, authenticated;
+revoke execute on function public._redo_open(uuid) from public, anon, authenticated;
 revoke execute on function public._redo_allowed(uuid) from public, anon, authenticated;
 revoke execute on function public._own_submitted_attempt(uuid) from public, anon, authenticated;
 revoke execute on function public.get_redo(uuid) from public, anon, authenticated;

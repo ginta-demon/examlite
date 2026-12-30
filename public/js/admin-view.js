@@ -2155,6 +2155,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       // Ghi "đã sửa x/y" trên lượt nộp đầu tiên của mỗi em, không phụ thuộc bộ lọc lớp ở trên
       getRedoStats(examId, '').then((data) => {
         data.attempts.forEach((row) => {
+          if (data.open === false && !row.fixed) return;
           const el = listEl.querySelector('[data-redo-of="' + CSS.escape(row.attempt_id) + '"]');
           if (el) el.textContent = ' · Đã sửa ' + row.fixed + '/' + row.wrong + ' câu sai';
         });
