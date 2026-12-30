@@ -51,6 +51,7 @@ const ERROR_MESSAGES = {
   not_submitted: 'Bài làm chưa được nộp.',
   assignment_not_found: 'Không tìm thấy đề được giao.',
   exam_not_found: 'Không tìm thấy đề thi.',
+  pro_required: 'Tính năng này thuộc gói Pro.',
   exam_quota_reached: 'Bạn đã đạt giới hạn số đề của gói miễn phí. Hãy xóa bớt đề cũ hoặc bấm "Gói & giá" để nâng cấp.',
   invalid_license: 'Mã kích hoạt không đúng hoặc đã được dùng.',
   ai_quota_reached: 'Bạn đã dùng hết lượt AI dùng chung trong tháng này.',

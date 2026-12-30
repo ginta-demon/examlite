@@ -481,3 +481,14 @@ test('gói Pro có giá và cách liên hệ mua, trang bảo mật có địa c
   assert.doesNotMatch(privacy, /sẽ được bổ sung/);
   assert.ok(privacy.includes('href="mailto:tranduyhai4156@gmail.com"'));
 });
+
+test('quyền lợi Pro và giới hạn mã đề được nói rõ trong bảng gói', async () => {
+  const { freeFeatures, proFeatures, FREE_VARIANTS } = await load('plans.js');
+  assert.equal(FREE_VARIANTS, 2);
+  const free = freeFeatures().join('\n'), pro = proFeatures().join('\n');
+  assert.match(free, /tối đa 2 mã đề/);
+  assert.match(pro, /Phân tích câu hỏi/);
+  assert.match(pro, /sửa sai/);
+  assert.match(pro, /8 mã đề/);
+  assert.doesNotMatch(free, /Phân tích câu hỏi/);
+});

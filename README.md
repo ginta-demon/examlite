@@ -68,7 +68,7 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - AI dùng chung (khi bật): 30 lượt mỗi giáo viên mỗi tháng, đếm bằng `ai_consume()` (hằng số `_ai_monthly_limit()`). Mỗi lần gọi Gemini, kể cả lần thử lại, đều tính một lượt.
 - Ngân hàng câu hỏi: lưu câu từ editor (nút "Lưu vào ngân hàng") và thêm lại vào đề khác. Chỉ chủ sở hữu xem được.
 - Xuất điểm: tab Bài nộp có CSV và Excel (.xlsx, hai sheet: điểm từng bài nộp và tỉ lệ đúng từng câu).
-- **Gói Pro**: không giới hạn số đề, AI dùng chung 300 lượt/tháng. Chưa có cổng thanh toán; bán bằng mã kích hoạt. Sau khi nhận tiền, chủ hệ thống tạo mã trong **SQL Editor** rồi gửi cho giáo viên:
+- **Gói Pro**: không giới hạn số đề, phân tích câu hỏi và thống kê sửa sai (chặn ở server, `pro_required`), in tới 8 mã đề (gói miễn phí 2, chỉ chặn trên giao diện), AI dùng chung 300 lượt/tháng. 7 ngày dùng thử có đủ các quyền này. Chưa có cổng thanh toán; bán bằng mã kích hoạt. Sau khi nhận tiền, chủ hệ thống tạo mã trong **SQL Editor** rồi gửi cho giáo viên:
   ```sql
   select public.create_license_code(365, 'ghi chú: người mua, ngày');
   ```

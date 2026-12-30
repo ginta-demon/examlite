@@ -28,9 +28,10 @@ import {
   redeemLicense,
   requestPasswordReset,
 } from './store.js';
-import { freeFeatures, proFeatures, proPriceHtml, contactHtml } from './plans.js';
+import { freeFeatures, proFeatures, proPriceHtml, contactHtml, FREE_VARIANTS } from './plans.js';
 import { summarizeScores, classNamesOf } from './score-stats.js';
 import { openPrintDialog } from './print-exam.js';
+import { MAX_VARIANTS } from './print-variants.js';
 import { describeBlocks } from './question-refs.js';
 import {
   parseQuizContent,
@@ -302,6 +303,18 @@ function renderAdminLogin(container, mode = 'login') {
   });
 }
 
+// Đang dùng thử hoặc có gói Pro. Không lấy được thông tin gói thì để server quyết định.
+const hasProAccess = () => !adminState.plan || adminState.plan.isPro || adminState.plan.inTrial;
+
+function proLockHtml() {
+  return `
+    <div class="card stack" id="pro-lock" style="gap:0.5rem; border:1px dashed #93c5fd; background:#eff6ff;">
+      <h3 style="margin:0; font-size:1.05rem;">🔒 Phân tích câu hỏi và thống kê sửa sai</h3>
+      <p class="muted" style="margin:0; font-size:0.9rem;">Xem độ khó, độ phân biệt, phương án gây nhầm của từng câu và câu nào học sinh đã sửa được. Có trong gói Pro.</p>
+      <div><button type="button" class="btn btn-primary">Xem gói Pro</button></div>
+    </div>`;
+}
+
 // Thanh trạng thái gói: "Gói Pro đến ...", "Dùng thử còn N ngày" hoặc "Gói miễn phí: X/20 đề".
 function renderPlanBar(plan) {
   if (!plan) return '';
@@ -415,6 +428,7 @@ async function renderAdminDashboard(container, admin) {
   ]);
 
   const savedApiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  adminState.plan = plan;
 
   container.innerHTML = `
     <div class="stack">
@@ -724,7 +738,10 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
       const found = exams.find((x) => x.id === btn.dataset.printExam);
       if (!found) return;
       if (!found.questions?.length) return showToast('Đề chưa có câu hỏi nào để in.', 'info');
-      openPrintDialog(found);
+      openPrintDialog(found, {
+        maxVariants: hasProAccess() ? MAX_VARIANTS : FREE_VARIANTS,
+        onUpgrade: () => openPlansDialog(() => renderAdminDashboard(rootContainer, admin)),
+      });
     });
   });
 
@@ -2071,7 +2088,13 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
   let itemClassId = '';
   let itemRequest = 0;
   const redoBox = tabContainer.querySelector('#redo-stats-box');
+  const showProLock = () => {
+    redoBox.innerHTML = '';
+    itemBox.innerHTML = proLockHtml();
+    itemBox.querySelector('button').addEventListener('click', () => openPlansDialog(() => renderAdminDashboard(rootContainer, admin)));
+  };
   const loadItemAnalysis = async () => {
+    if (!hasProAccess()) return showProLock();
     const request = ++itemRequest;
     // Thống kê sửa sai là phần thêm: lỗi (ví dụ server chưa có chức năng này) thì chỉ ẩn đi
     getRedoStats(examId, itemClassId).then(
@@ -2092,6 +2115,8 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       });
     } catch (err) {
       if (request !== itemRequest) return;
+      // Gói vừa hết hạn trong lúc đang mở trang
+      if (String(err?.message || '').includes('pro_required')) return showProLock();
       itemBox.innerHTML = '<div class="card muted">Chưa tải được phân tích câu hỏi: ' + escapeHtml(friendlyError(err)) + '</div>';
     }
   };
@@ -2153,7 +2178,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       });
 
       // Ghi "đã sửa x/y" trên lượt nộp đầu tiên của mỗi em, không phụ thuộc bộ lọc lớp ở trên
-      getRedoStats(examId, '').then((data) => {
+      if (hasProAccess()) getRedoStats(examId, '').then((data) => {
         data.attempts.forEach((row) => {
           if (data.open === false && !row.fixed) return;
           const el = listEl.querySelector('[data-redo-of="' + CSS.escape(row.attempt_id) + '"]');
