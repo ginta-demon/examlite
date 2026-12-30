@@ -457,16 +457,16 @@ async function renderAdminDashboard(container, admin) {
 
       <div class="tabs admin-tabs" role="tablist">
         <button type="button" class="btn ${adminState.activeTab === 'exams' ? 'btn-primary' : 'btn-outline'}" data-tab="exams">
-          📚 Đề thi (${exams.length})
+          <span class="tab-icon">📚</span> Đề thi (${exams.length})
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'editor' ? 'btn-primary' : 'btn-outline'}" data-tab="editor">
-          ✏️ Soạn đề
+          <span class="tab-icon">✏️</span> Soạn đề
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'classes' ? 'btn-primary' : 'btn-outline'}" data-tab="classes">
-          🏫 Lớp (${classes.length})
+          <span class="tab-icon">🏫</span> Lớp (${classes.length})
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'submissions' ? 'btn-primary' : 'btn-outline'}" data-tab="submissions">
-          📝 Bài nộp
+          <span class="tab-icon">📝</span> Bài nộp
         </button>
       </div>
 
@@ -1252,6 +1252,8 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
   const indexBox = tabContainer.querySelector('#question-index');
   const indexToggle = tabContainer.querySelector('#btn-question-index');
   const showIndex = (open) => {
+    // Sửa ngay trên thẻ không vẽ lại danh sách, nên kiểm tra lại mỗi lần mở mục lục
+    if (open) renderQuestionIndex(indexBox, draft, checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount }));
     indexBox.hidden = !open;
     indexToggle.setAttribute('aria-expanded', String(open));
   };
@@ -1259,10 +1261,15 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
   indexBox?.addEventListener('click', (e) => {
     const jump = e.target.closest('[data-jump]');
     if (!jump) return;
-    const card = tabContainer.querySelector(`#staging-questions-list [data-q-index="${jump.dataset.jump}"]`);
+    const findCard = () => tabContainer.querySelector(`#staging-questions-list [data-q-index="${jump.dataset.jump}"]`);
     showIndex(false);
+    let card = findCard();
+    // Câu được chọn đang bị lọc "chỉ câu cần kiểm tra" ẩn đi thì tắt bộ lọc
+    if (card && card.style.display === 'none') {
+      tabContainer.querySelector('#import-check-only-issues')?.click();
+      card = findCard();
+    }
     if (!card) return;
-    card.style.display = ''; // đang lọc "chỉ câu cần kiểm tra" thì vẫn mở được câu được chọn
     card.scrollIntoView({ block: 'start' });
   });
 
@@ -1446,6 +1453,14 @@ async function openPdfPageViewer(pageNum, q) {
   dialog.showModal();
 }
 
+// Mục lục câu ở thanh dưới của trình soạn đề, viền màu theo kết quả kiểm tra từng câu
+function renderQuestionIndex(indexBox, draft, check) {
+  indexBox.innerHTML = draft.questions.map((_, i) => {
+    const level = check.items[i]?.level || 'ok';
+    return `<button type="button" data-jump="${i}" aria-label="Đi tới câu ${i + 1}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[level]};">${i + 1}</button>`;
+  }).join('');
+}
+
 function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin) {
   const check = checkImportedQuestions(draft.questions, { expectedCount: adminState.expectedCount });
   const barEl = listEl.parentElement?.querySelector('#import-check-bar');
@@ -1459,12 +1474,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
   }
 
   const indexBox = tabContainer.querySelector('#question-index');
-  if (indexBox) {
-    indexBox.innerHTML = draft.questions.map((_, i) => {
-      const level = check.items[i]?.level || 'ok';
-      return `<button type="button" data-jump="${i}" aria-label="Đi tới câu ${i + 1}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[level]};">${i + 1}</button>`;
-    }).join('');
-  }
+  if (indexBox) renderQuestionIndex(indexBox, draft, check);
 
   if (!draft.questions.length) {
     listEl.innerHTML = `
@@ -2229,6 +2239,9 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       }, () => {});
     }
   } catch (err) {
+    // Phân tích câu hỏi tải riêng nên vẫn hiện dù danh sách hoặc thống kê bị lỗi
+    tabContainer.querySelector('#analytics').hidden = false;
+    if (!statsCache) tabContainer.querySelector('#stats-box').remove();
     tabContainer.querySelector('#attempt-list').innerHTML =
       '<div class="card" style="color:#dc2626;">' + escapeHtml(friendlyError(err)) + '</div>';
   }
