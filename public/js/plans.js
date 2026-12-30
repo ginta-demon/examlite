@@ -2,8 +2,11 @@
 // Hạn mức thật được kiểm tra ở server (migration); các con số ở đây chỉ để hiển thị.
 import { PRO_PRICE_TEXT, CONTACT_URL, CONTACT_PHONE, CONTACT_EMAIL, SHARED_AI_ENABLED } from './config.js';
 import { escapeHtml } from './ui-helpers.js';
+import { MAX_VARIANTS } from './print-variants.js';
 
 export const FREE_EXAM_LIMIT = 20;
+// Số mã đề mỗi lần in của gói miễn phí (chỉ chặn trên giao diện)
+export const FREE_VARIANTS = 2;
 const FREE_AI_LIMIT = 30;
 const PRO_AI_LIMIT = 300;
 
@@ -11,8 +14,9 @@ export function freeFeatures() {
   return [
     `Tối đa ${FREE_EXAM_LIMIT} đề thi (dùng thử không giới hạn 7 ngày đầu)`,
     'Lớp học, giao đề, chấm tự động trên máy chủ',
-    'Trộn đề và in nhiều mã đề kèm đáp án',
-    'Phổ điểm, xếp hạng, xuất Excel',
+    `Trộn đề và in tối đa ${FREE_VARIANTS} mã đề kèm đáp án`,
+    'Phổ điểm, xếp hạng, tỉ lệ đúng từng câu, xuất Excel',
+    'Học sinh làm lại câu sai',
     'Ngân hàng câu hỏi cá nhân',
     ...(SHARED_AI_ENABLED ? [`AI dùng chung ${FREE_AI_LIMIT} lượt/tháng, hoặc dùng khóa Gemini riêng`] : ['Import bằng AI với khóa Gemini của riêng bạn']),
   ];
@@ -21,6 +25,9 @@ export function freeFeatures() {
 export function proFeatures() {
   return [
     'Không giới hạn số đề thi',
+    'Phân tích câu hỏi: độ khó, độ phân biệt, phương án gây nhầm',
+    'Thống kê sửa sai: câu nào học sinh đã sửa được',
+    `Trộn đề và in tới ${MAX_VARIANTS} mã đề mỗi lần`,
     ...(SHARED_AI_ENABLED ? [`AI dùng chung ${PRO_AI_LIMIT} lượt/tháng`] : []),
     'Mọi tính năng của gói miễn phí',
   ];

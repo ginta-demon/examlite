@@ -7,7 +7,7 @@ const FEATURES = [
   ['✅ Chấm tự động trên máy chủ', 'Trắc nghiệm, Đúng/Sai 4 ý theo thang của Bộ GD&ĐT, trả lời ngắn. Tự luận chấm tay.'],
   ['🔀 Trộn đề, in nhiều mã đề', 'Đảo câu trong từng phần và đảo đáp án, in kèm bảng đáp án. Áp dụng cho cả thi trực tuyến.'],
   ['📊 Phổ điểm và xếp hạng', 'Xem theo lớp, biết câu nào sai nhiều, xuất Excel.'],
-  ['🔁 Sửa sai sau khi nộp', 'Khi đề cho xem lời giải, học sinh làm lại câu sai và chọn lý do sai. Giáo viên thấy câu nào các em đã sửa được.'],
+  ['🔁 Sửa sai sau khi nộp', 'Khi đề cho xem lời giải, học sinh làm lại câu sai và chọn lý do sai. Gói Pro cho giáo viên thấy câu nào các em đã sửa được.'],
   ['🔗 Giao bài bằng link', 'Học sinh không cần tạo tài khoản: mở link, nhập họ tên và làm bài trên điện thoại.'],
   ['📚 Ngân hàng câu hỏi', 'Lưu câu hay và dùng lại cho đề sau.'],
   ['👤 Tài khoản học sinh', 'Không bắt buộc. Tạo bằng tên đăng nhập và mật khẩu để xem lại bài trên máy khác.'],
@@ -16,7 +16,7 @@ const FEATURES = [
 const SHOTS = [
   ['img/shot-taking.jpg', 'Học sinh làm bài trên điện thoại'],
   ['img/shot-redo.jpg', 'Làm lại câu sai sau khi nộp'],
-  ['img/shot-analysis.jpg', 'Giáo viên xem câu cả lớp làm yếu'],
+  ['img/shot-analysis.jpg', 'Giáo viên xem câu cả lớp làm yếu (gói Pro)'],
 ];
 
 const list = (items) => '<ul style="margin:0 0 0.75rem; padding-left:1.1rem; display:grid; gap:0.3rem;">' +

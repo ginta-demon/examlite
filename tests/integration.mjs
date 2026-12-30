@@ -502,6 +502,24 @@ async function main() {
   await expectError('phân tích: giáo viên khác không xem được', tB.rpc('item_analysis', { p_exam_id: examI }), 'not_found');
   await expectError('phân tích: học sinh không xem được', p1.rpc('item_analysis', { p_exam_id: examI }), 'not_found');
   await expectError('phân tích: chưa đăng nhập không gọi được', mk().rpc('item_analysis', { p_exam_id: examI }), 'permission denied');
+  // ---------- Quyền lợi Pro: phân tích câu hỏi và thống kê sửa sai ----------
+  const gated = [['phân tích câu hỏi', 'item_analysis'], ['thống kê sửa sai', 'redo_stats']];
+  const gate = (name) => tI.rpc(name, { p_exam_id: examI, p_class_id: null });
+  const setPlan = async (patch) => must(await admin.from('teachers').update(patch).eq('id', uidI), 'gói I');
+  await setPlan({ trial_started_at: new Date(Date.now() - 8 * 86400_000).toISOString() });
+  for (const [label, name] of gated) {
+    await expectError('pro: ' + label + ' bị khóa khi hết dùng thử', gate(name), 'pro_required');
+    await expectError('pro: ' + label + ' của người khác vẫn báo không tìm thấy', tB.rpc(name, { p_exam_id: examI, p_class_id: null }), 'not_found');
+  }
+  check('pro: tỉ lệ đúng từng câu vẫn miễn phí', !(await tI.rpc('exam_stats', { p_exam_id: examI })).error);
+  for (const [label, name] of [['phân tích', '_item_analysis_full'], ['sửa sai', '_redo_stats_full']]) {
+    await expectError('pro: không gọi thẳng được hàm ' + label + ' phía sau', gate(name), 'permission denied');
+  }
+  await setPlan({ pro_until: new Date(Date.now() + 86400_000).toISOString() });
+  for (const [label, name] of gated) check('pro: có gói thì xem được ' + label, !(await gate(name)).error);
+  await setPlan({ pro_until: new Date(Date.now() - 1000).toISOString() });
+  await expectError('pro: hết hạn gói thì khóa lại', gate('item_analysis'), 'pro_required');
+
   await admin.auth.admin.deleteUser(uidI);
 
   // ---------- Tài khoản học sinh ----------

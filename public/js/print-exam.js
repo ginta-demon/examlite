@@ -85,7 +85,8 @@ function showPreview(html) {
   window.scrollTo(0, 0);
 }
 
-export function openPrintDialog(exam) {
+export function openPrintDialog(exam, { maxVariants = MAX_VARIANTS, onUpgrade } = {}) {
+  const limited = maxVariants < MAX_VARIANTS;
   document.getElementById('print-dialog')?.remove();
   const dialog = document.createElement('dialog');
   dialog.id = 'print-dialog';
@@ -95,8 +96,10 @@ export function openPrintDialog(exam) {
   dialog.innerHTML = `
     <form class="stack" id="print-form">
       <h2 style="margin:0; font-size:1.15rem;">In đề: ${escapeHtml(exam.title)}</h2>
-      <div class="field"><label for="print-count">Số mã đề (1–${MAX_VARIANTS})</label>
-        <input type="number" id="print-count" min="1" max="${MAX_VARIANTS}" value="4" required></div>
+      <div class="field"><label for="print-count">Số mã đề (1–${maxVariants})</label>
+        <input type="number" id="print-count" min="1" max="${maxVariants}" value="${Math.min(4, maxVariants)}" required></div>
+      ${limited ? '<p class="muted" style="margin:0; font-size:0.85rem;">Gói miễn phí in tối đa ' + maxVariants + ' mã đề. ' +
+        '<button type="button" class="btn btn-outline btn-sm" id="print-upgrade">Gói Pro in tới ' + MAX_VARIANTS + ' mã</button></p>' : ''}
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-q" checked> Đảo thứ tự câu trong từng phần</label>
       ${groups ? '<p class="muted" style="margin:0; font-size:0.85rem;">Các câu đi thành cụm: <strong>' + escapeHtml(groups) + '</strong></p>' : ''}
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-o" checked> Đảo đáp án A–D</label>
@@ -111,12 +114,16 @@ export function openPrintDialog(exam) {
   enableDialogBackdropClose(dialog);
   dialog.addEventListener('close', () => dialog.remove());
   dialog.querySelector('#print-cancel').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#print-upgrade')?.addEventListener('click', () => {
+    dialog.close();
+    onUpgrade?.();
+  });
   dialog.querySelector('#print-form').addEventListener('submit', (e) => {
     e.preventDefault();
     // Seed theo mã đề thi: in lại đề chưa sửa với cùng tùy chọn sẽ ra đúng các mã đề cũ.
     const seed = [...String(exam.id || exam.title)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 100000;
     const variants = buildVariants(exam.questions || [], {
-      count: dialog.querySelector('#print-count').value,
+      count: Math.min(Number(dialog.querySelector('#print-count').value) || 1, maxVariants),
       shuffleQuestions: dialog.querySelector('#print-shuffle-q').checked,
       shuffleOptions: dialog.querySelector('#print-shuffle-o').checked,
       seed: seed + 1,
