@@ -53,7 +53,7 @@ export function checkQuestion(q) {
     if (filled.length === 4 && distinct.size < 4) {
       issues.push(issue('warn', 'mc_duplicate', 'Có hai phương án giống nhau.'));
     }
-    if (!/^[A-D]$/.test(answer)) {
+    if (!/^[A-D]$/i.test(answer)) {
       issues.push(issue('error', 'mc_answer', 'Chưa có đáp án đúng (A–D).'));
     }
   } else if (type === 'short_answer') {
@@ -81,6 +81,11 @@ export function checkQuestion(q) {
   }
 
   return issues;
+}
+
+/** Số thứ tự (từ 1) của các câu trắc nghiệm chưa có đáp án A–D. */
+export function missingAnswerNumbers(questions) {
+  return questions.flatMap((q, index) => (checkQuestion(q).some((i) => i.code === 'mc_answer') ? [index + 1] : []));
 }
 
 function levelOf(issues) {
