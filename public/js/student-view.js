@@ -5,6 +5,7 @@ import {
   logTabSwitch, submitAttempt, getResult, friendlyError,
 } from './store.js';
 import { sanitizeImageUrl } from './parser.js';
+import { relabelDisplayed } from './question-refs.js';
 import {
   escapeHtml, formatRichQuestionHtml, formatAnswerHtml, renderMath, formatDuration, formatDateTime, showToast,
 } from './ui-helpers.js';
@@ -243,7 +244,7 @@ async function startExam(container, assignmentId) {
     attemptId: data.attempt_id,
     title: data.title,
     durationMinutes: data.duration_minutes,
-    questions: data.questions || [],
+    questions: relabelTaking(data.questions || []),
     answers: data.answers && typeof data.answers === 'object' ? data.answers : {},
     deadlineMs: Date.parse(data.deadline),
     dirty: false,
@@ -260,6 +261,13 @@ async function startExam(container, assignmentId) {
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibilityChange);
   renderTaking(container);
+}
+
+// Đề đảo câu: số câu được nhắc trong đề ("ở Câu 23") đổi theo số đang hiển thị
+function relabelTaking(questions) {
+  if (!questions.every((q) => Number.isInteger(q.position))) return questions;
+  const positions = questions.map((q) => q.position).sort((a, b) => a - b);
+  return relabelDisplayed(questions, questions.map((q) => positions.indexOf(q.position)));
 }
 
 function renderQuestionCard(q, idx) {
@@ -614,7 +622,9 @@ function renderResultView(container, result) {
   // Hiện theo đúng thứ tự câu học sinh đã làm (đề có đảo câu)
   const order = Array.isArray(result.question_order) ? result.question_order : [];
   const rank = (item) => { const i = order.indexOf(item.question_id); return i < 0 ? order.length : i; };
-  const items = (Array.isArray(result.items) ? [...result.items] : []).sort((a, b) => rank(a) - rank(b));
+  const original = Array.isArray(result.items) ? result.items : [];
+  const sorted = [...original].sort((a, b) => rank(a) - rank(b));
+  const items = relabelDisplayed(sorted, sorted.map((item) => original.indexOf(item)));
   const showSolutions = items.length > 0 && items[0].answer_key !== undefined;
   const score = Number(result.score) || 0;
   const maxScore = Number(result.max_score) || 0;
