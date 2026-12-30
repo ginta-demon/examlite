@@ -275,6 +275,56 @@ test('trắc nghiệm thiếu đáp án: liệt kê đúng số câu, chữ thư
   assert.ok(!checkQuestion(mc('b')).some((i) => i.code === 'mc_answer'));
 });
 
+const mcItem = (over = {}) => {
+  const { upper = {}, ...rest } = over;
+  const choices = Object.fromEntries(['A', 'B', 'C', 'D', 'blank'].map((l) => [l, { all: upper[l] || 0, upper: upper[l] || 0 }]));
+  return { question_id: 'q1', position: 1, type: 'multiple_choice', students: 10, upper_size: 3, rate: 0.5, upper_rate: 0.5, lower_rate: 0.5, key: 'C', choices, ...rest };
+};
+const run = async (...questions) => (await load('item-analysis.js')).analyzeItems({ students: 30, questions });
+const kinds = async (q) => (await run(q)).warnings.map((w) => w.kind);
+
+test('phân tích: trắc nghiệm nghi sai đáp án khi nhóm cao chọn phương án khác nhiều hơn', async () => {
+  const { warnings } = await run(mcItem({ upper: { B: 2, C: 1 } }));
+  assert.deepEqual(warnings, [{ questionId: 'q1', position: 1, kind: 'key_mc', message: 'Nghi sai đáp án: nhóm điểm cao chọn B (2/3), đáp án đang là C.' }]);
+  assert.deepEqual(await kinds(mcItem({ upper: { B: 2, C: 1 }, students: 9 })), []);
+  assert.deepEqual(await kinds(mcItem({ upper: { B: 1, C: 1 } })), []);
+  assert.deepEqual(await kinds(mcItem({ upper: { blank: 3 } })), []);
+  assert.match((await run(mcItem({ upper: { A: 1, D: 2 } }))).warnings[0].message, /chọn D \(2\/3\)/);
+});
+
+test('phân tích: Đúng/Sai nghi sai khi quá nửa nhóm cao chọn ngược', async () => {
+  const tf = (opposite_upper, students = 10) => ({ question_id: 'q2', position: 2, type: 'true_false', students, upper_size: 4, rate: 0.5, upper_rate: 0.5, lower_rate: 0.5,
+    items: [{ key: 'a', answer: true, opposite: 0, opposite_upper: 0 }, { key: 'b', answer: false, opposite: opposite_upper, opposite_upper }] });
+  assert.deepEqual((await run(tf(3))).warnings, [{ questionId: 'q2', position: 2, kind: 'key_tf', message: 'Nghi sai đáp án ý b: 3/4 em nhóm điểm cao chọn ngược đáp án.' }]);
+  assert.deepEqual(await kinds(tf(2)), []);
+  assert.deepEqual(await kinds(tf(3, 9)), []);
+});
+
+test('phân tích: trả lời ngắn nghi sai khi một đáp số khác được ghi nhiều hơn số em đúng', async () => {
+  const short = (count, correct, students = 10) => ({ question_id: 'q3', position: 3, type: 'short_answer', students, upper_size: 3, rate: 0.3, upper_rate: 0.5, lower_rate: 0, key: '1/3', correct,
+    wrong: [{ answer: '0,5', count }] });
+  assert.deepEqual((await run(short(14, 3))).warnings, [{ questionId: 'q3', position: 3, kind: 'key_short', message: '14 học sinh cùng trả lời "0,5", đáp án "1/3" chỉ 3 em đúng.' }]);
+  assert.deepEqual(await kinds(short(3, 3)), []);
+  assert.deepEqual(await kinds(short(1, 0)), []);
+  assert.deepEqual(await kinds(short(2, 0)), ['key_short']);
+  assert.deepEqual(await kinds(short(14, 3, 9)), []);
+  assert.deepEqual(await kinds({ ...short(0, 0), wrong: [] }), []);
+});
+
+test('phân tích: câu phân biệt kém cần 20 học sinh', async () => {
+  const weak = mcItem({ students: 20, upper_rate: 0.4, lower_rate: 0.6, upper: { C: 2 } });
+  assert.deepEqual((await run(weak)).warnings.map((w) => w.message), ['Câu phân biệt kém: nhóm điểm thấp làm đúng 60%, nhóm điểm cao chỉ 40%.']);
+  assert.deepEqual(await kinds({ ...weak, students: 19 }), []);
+  assert.deepEqual(await kinds({ ...weak, lower_rate: 0.4 }), []);
+});
+
+test('phân tích: cảnh báo xếp theo câu, 3 câu yếu nhất, bỏ câu không ai làm', async () => {
+  const q = (position, rate) => mcItem({ question_id: 'q' + position, position, rate, upper: { B: 2 } });
+  const { warnings, weakest } = await run(q(4, 0.2), q(1, 0.9), q(3, 0.2), q(2, 0.5), mcItem({ position: 5, question_id: 'q5', students: 0, rate: null }));
+  assert.deepEqual(warnings.map((w) => w.position), [1, 2, 3, 4]);
+  assert.deepEqual(weakest, [{ questionId: 'q3', position: 3, rate: 0.2 }, { questionId: 'q4', position: 4, rate: 0.2 }, { questionId: 'q2', position: 2, rate: 0.5 }]);
+});
+
 test('bản lưu đáp án chưa gửi: ghi, đọc, xóa, và không làm hỏng khi bộ nhớ lỗi', async () => {
   const { keepUnsent, readUnsent, dropUnsent } = await load('answer-backup.js');
   const data = new Map();
