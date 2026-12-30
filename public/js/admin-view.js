@@ -51,7 +51,7 @@ import {
   csvCell,
   formatAnswerHtml
 } from './ui-helpers.js';
-import { checkImportedQuestions, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
+import { checkImportedQuestions, missingAnswerNumbers, CHECK_LEVEL_LABEL, CHECK_LEVEL_COLOR } from './import-check.js';
 import { verifyFlaggedQuestionsWithAI, setSharedGeminiFetcher, SHARED_AI_KEY } from './parser.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SHARED_AI_ENABLED } from './config.js';
 import { buildXlsx } from './xlsx-export.js';
@@ -1179,6 +1179,13 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       showToast('Đề thi cần có ít nhất 1 câu hỏi.', 'error');
       return;
     }
+    const missing = missingAnswerNumbers(draft.questions);
+    if (missing.length) {
+      showToast(`Câu ${missing.join(', ')} chưa chọn đáp án đúng.`, 'error');
+      const card = tabContainer.querySelector(`#staging-questions-list [data-q-index="${missing[0] - 1}"]`);
+      card?.scrollIntoView({ block: 'center' });
+      return;
+    }
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = 'Đang lưu...';
@@ -1477,7 +1484,7 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
                   ${['A', 'B', 'C', 'D']
                     .map((letter, optIdx) => {
                       const optVal = q.options?.[optIdx] ?? '';
-                      const isCorrect = String(q.correctAnswer || 'A').toUpperCase() === letter;
+                      const isCorrect = String(q.correctAnswer || '').trim().toUpperCase() === letter;
                       return `
                         <div class="row" style="gap:0.4rem; align-items:center;">
                           <input type="radio" name="correct_${idx}" value="${letter}" class="q-mc-correct" ${isCorrect ? 'checked' : ''} title="Đáp án đúng">

@@ -267,6 +267,14 @@ test('thời gian trong file xuất theo giờ máy, dạng ngày/tháng/năm gi
   assert.equal(formatExportTime('không phải ngày'), '');
 });
 
+test('trắc nghiệm thiếu đáp án: liệt kê đúng số câu, chữ thường vẫn là đáp án', async () => {
+  const { missingAnswerNumbers, checkQuestion } = await load('import-check.js');
+  const mc = (correctAnswer) => ({ type: 'multiple_choice', text: 'Một câu hỏi đủ dài', options: ['1', '2', '3', '4'], correctAnswer });
+  assert.deepEqual(missingAnswerNumbers([mc('A'), mc(''), mc('b'), mc(undefined), mc('4'), { type: 'essay', text: 'x' }, { type: 'short_answer', text: 'x', correctAnswer: '' }]), [2, 4, 5]);
+  assert.deepEqual(missingAnswerNumbers([]), []);
+  assert.ok(!checkQuestion(mc('b')).some((i) => i.code === 'mc_answer'));
+});
+
 test('bản lưu đáp án chưa gửi: ghi, đọc, xóa, và không làm hỏng khi bộ nhớ lỗi', async () => {
   const { keepUnsent, readUnsent, dropUnsent } = await load('answer-backup.js');
   const data = new Map();
