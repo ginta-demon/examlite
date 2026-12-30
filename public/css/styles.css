@@ -142,7 +142,7 @@
     }
 
     .exam-progress-track {
-      width: min(360px, 40vw);
+      width: 100%;
       height: 9px;
       overflow: hidden;
       border-radius: 999px;
@@ -1146,6 +1146,8 @@
   .exam-question-nav { display: none; grid-template-columns: repeat(10, minmax(0, 1fr)); max-height: 40vh; overflow-y: auto; }
   .exam-progress-sidebar.is-open .exam-question-nav { display: grid; }
   .exam-progress-dot { height: 36px; }
+  /* Đang làm bài: thông báo nổi nằm phía trên thanh tiến độ */
+  body:has(.exam-progress-sidebar) #toast-container { --toast-bottom: 6rem; }
 }
 
 /* ---------- Xem trước và in đề ---------- */
@@ -1184,3 +1186,6 @@ body.printing > :not(#print-root):not(#toast-container) { display: none !importa
 .landing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.9rem; }
 .landing-grid h3 { margin: 0 0 0.35rem; font-size: 1.02rem; }
 .landing-grid > .card { margin: 0; }
+.landing-shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 300px)); justify-content: center; gap: 1rem; }
+.landing-shots figure { margin: 0; display: grid; gap: 0.4rem; text-align: center; font-size: 0.9rem; }
+.landing-shots img { width: 100%; height: auto; border: 1px solid #cbd5e1; border-radius: 14px; }

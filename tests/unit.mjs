@@ -444,3 +444,27 @@ test('tài khoản học sinh: kiểm tra tên, mật khẩu và thanh tài kho�
   const guest = accountBarHtml(null);
   assert.ok(guest.includes('data-account="login"') && guest.includes('data-account="create"'));
 });
+
+const publicFile = (name) => readFile(new URL('../public/' + name, import.meta.url), 'utf8');
+
+test('trang web có favicon và ảnh xem trước khi chia sẻ link', async () => {
+  for (const page of ['index.html', 'privacy.html', 'terms.html']) {
+    const icon = (await publicFile(page)).match(/<link rel="icon"[^>]*href="\.?\/?([^"]+)"/);
+    assert.ok(icon, page + ' thiếu favicon');
+    await publicFile(icon[1]);
+  }
+  const index = await publicFile('index.html');
+  for (const key of ['og:title', 'og:description', 'og:url']) {
+    assert.ok(index.includes('property="' + key + '"'), 'thiếu ' + key);
+  }
+  const image = index.match(/property="og:image" content="https:\/\/[^/"]+\/([^"]+)"/);
+  assert.ok(image, 'og:image phải là địa chỉ https đầy đủ');
+  await publicFile(image[1]);
+});
+
+test('chữ hiển thị cho giáo viên không dùng từ kỹ thuật', async () => {
+  const jargon = /Backend:|\/ Admin|Spatial|Masking|TikZ|WebP|OMML|99%|AI OCR|AI Vision|Flash Vision|Auto-Crop/;
+  for (const line of (await publicFile('js/admin-view.js')).split('\n')) assert.doesNotMatch(line, jargon);
+  const parser = await publicFile('js/parser.js');
+  for (const [call] of parser.matchAll(/onProgress\(\s*['`][^\n]*/g)) assert.doesNotMatch(call, jargon);
+});

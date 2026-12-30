@@ -399,7 +399,7 @@ export async function parseQuizFile(file, options = {}) {
   const onProgress = options.onProgress || (() => {});
 
   if (ext === 'docx') {
-    onProgress('Đang giải nén cấu trúc XML & công thức Toán OMML từ file Word...', 15);
+    onProgress('Đang đọc file Word và công thức Toán...', 15);
     const questions = await parseDocxBlob(file, onProgress);
     onProgress('Hoàn tất bóc tách file Word (.docx)!', 100);
     return { questions, pdfPages: [] };
@@ -851,7 +851,7 @@ async function parseDocxBlob(blobOrFile, onProgress = () => {}) {
   const docXmlEntry = zip.file('word/document.xml');
   if (!docXmlEntry) throw new Error('File .docx không hợp lệ (thiếu word/document.xml).');
 
-  onProgress('Đang chuyển đổi công thức OMML sang chuẩn LaTeX...', 70);
+  onProgress('Đang chuyển công thức Word sang LaTeX...', 70);
   const docDom = xmlParser.parseFromString(await docXmlEntry.async('string'), 'application/xml');
   const bodyNode = docDom.getElementsByTagNameNS('*', 'body')[0];
   if (!bodyNode) throw new Error('Không tìm thấy nội dung văn bản trong file .docx.');
@@ -1744,7 +1744,7 @@ async function parsePdfWithVisionAI(pdfFile, apiKey, onProgress = () => {}, opts
   if (!window.pdfjsLib) throw new Error('Thư viện PDF.js chưa được nạp trong index.html.');
 
   const skipExplanation = Boolean(opts.skipExplanation);
-  onProgress('Đang quét cấu trúc PDF ở local & kết nối Gemini Vision...', 4);
+  onProgress('Đang đọc cấu trúc PDF và kết nối AI...', 4);
   let candidateModels = orderModelsByPreference(
     await resolveGeminiVisionCandidates(apiKey),
     opts.fastMode !== false
@@ -1829,7 +1829,7 @@ async function parsePdfWithVisionAI(pdfFile, apiKey, onProgress = () => {}, opts
   };
 
   let completedBatches = 0;
-  onProgress(`Đã lọc còn ${activePages.length}/${totalPages} trang đề. Đang chạy AI Vision song song...`, 12);
+  onProgress(`Đã lọc còn ${activePages.length}/${totalPages} trang đề. Đang cho AI đọc đề...`, 12);
   const batchResults = await runWithConcurrency(visionBatches, 1, async (batch, idx) => {
     if (idx > 0) await sleep(1500);
     const base64Images = await Promise.all(batch.pages.map((page) => page.getAiBase64()));
@@ -1849,7 +1849,7 @@ async function parsePdfWithVisionAI(pdfFile, apiKey, onProgress = () => {}, opts
     }
     completedBatches++;
     onProgress(
-      `AI Vision (${candidateModels[0]}) đã xong ${completedBatches}/${visionBatches.length} cụm trang...`,
+      `AI (${candidateModels[0]}) đã đọc xong ${completedBatches}/${visionBatches.length} cụm trang...`,
       16 + Math.round((completedBatches / Math.max(1, visionBatches.length)) * 66)
     );
     return { batch, parsedBatch: result.parsedBatch || [] };
