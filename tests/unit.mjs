@@ -220,3 +220,54 @@ test('trộn đề in: cụm câu đi liền nhau và số tham chiếu trỏ đ
   const [plain] = buildVariants(paper, { shuffleQuestions: false });
   assert.equal(plain.questions[3].text, 'Ở Câu 3, V = ?');
 });
+
+test('CSV: nhận đúng cột phương án dù có cột id hoặc tiêu đề tiếng Việt', async () => {
+  const { parseQuizContent } = await load('parser.js');
+  const read = (csv) => {
+    const [q] = parseQuizContent(csv, 'csv');
+    return { text: q.text, options: q.options.map((o) => o.replace(/\$/g, '')), answer: q.correctAnswer, type: q.type };
+  };
+  const want = { text: 'Tính 2+2', options: ['3', '4', '5', '6'], answer: 'B', type: 'multiple_choice' };
+  for (const [header, row] of [
+    ['question,A,B,C,D,answer', 'Tính 2+2,3,4,5,6,B'],
+    ['id,question,A,B,C,D,answer', '7,Tính 2+2,3,4,5,6,B'],
+    ['STT;Câu hỏi;Đáp án A;Đáp án B;Đáp án C;Đáp án D;Đáp án đúng', '7;Tính 2+2;3;4;5;6;B'],
+    ['STT;Nội dung;Phương án A;Phương án B;Phương án C;Phương án D;Đáp án', '7;Tính 2+2;3;4;5;6;B'],
+    ['question_id,question,option_a,option_b,option_c,option_d,correct_answer', '9,Tính 2+2,3,4,5,6,B'],
+    ['code,question,answer_a,answer_b,answer_c,answer_d,answer', 'x1,Tính 2+2,3,4,5,6,B'],
+    ['Đề bài,A.,B.,C.,D.,Đáp án đúng,Lời giải', 'Tính 2+2,3,4,5,6,B,vì vậy'],
+  ]) assert.deepEqual(read(header + '\n' + row), want, header);
+});
+
+test('CSV: không có cột phương án thì là câu trả lời ngắn', async () => {
+  const { parseQuizContent } = await load('parser.js');
+  const [q] = parseQuizContent('id,question,answer,points\n3,Tính 2+2,4,2', 'csv');
+  assert.deepEqual([q.type, q.text, q.correctAnswer, q.points, q.options], ['short_answer', 'Tính 2+2', '4', 2, []]);
+});
+
+test('thời gian trong file xuất theo giờ máy, dạng ngày/tháng/năm giờ:phút', async () => {
+  process.env.TZ = 'Asia/Ho_Chi_Minh';
+  const { formatExportTime } = await load('ui-helpers.js');
+  assert.equal(formatExportTime('2026-12-30T03:35:46.774663+00:00'), '30/12/2026 10:35');
+  assert.equal(formatExportTime('2026-12-31T17:05:00+00:00'), '01/01/2027 00:05');
+  assert.equal(formatExportTime(null), '');
+  assert.equal(formatExportTime('không phải ngày'), '');
+});
+
+test('bản lưu đáp án chưa gửi: ghi, đọc, xóa, và không làm hỏng khi bộ nhớ lỗi', async () => {
+  const { keepUnsent, readUnsent, dropUnsent } = await load('answer-backup.js');
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+  keepUnsent('a1', { q1: 'B' }, storage);
+  keepUnsent('a2', { q9: { a: true } }, storage);
+  assert.deepEqual(readUnsent('a1', storage), { q1: 'B' });
+  dropUnsent('a1', storage);
+  assert.equal(readUnsent('a1', storage), null);
+  assert.deepEqual(readUnsent('a2', storage), { q9: { a: true } });
+  data.set([...data.keys()][0], '{hỏng');
+  assert.equal(readUnsent('a2', storage), null);
+  const broken = { getItem: () => { throw new Error('x'); }, setItem: () => { throw new Error('x'); }, removeItem: () => { throw new Error('x'); } };
+  keepUnsent('a3', {}, broken);
+  dropUnsent('a3', broken);
+  assert.equal(readUnsent('a3', broken), null);
+});
