@@ -337,13 +337,15 @@ function renderPlanBar(plan) {
 
 // Thẻ "Bắt đầu nhanh": 3 bước, hoặc nút nhỏ "Hiện lại hướng dẫn" khi đã ẩn.
 function renderOnboardingCard({ hasKey, hasClass, hasExam, dismissed }) {
+  // Đã có lớp và đề thì không cần hướng dẫn nữa
+  if (hasClass && hasExam) return '';
   if (dismissed) {
     return `<div><button type="button" class="btn btn-outline" id="btn-onboarding-show" style="padding:0.2rem 0.7rem; font-size:0.85rem;">Hiện lại hướng dẫn</button></div>`;
   }
   const steps = [
-    { id: 'key', done: hasKey, text: SHARED_AI_ENABLED ? 'Tùy chọn: nhập Gemini API Key riêng để import đề từ PDF/ảnh (nếu không có, dùng AI dùng chung)' : 'Nhập Gemini API Key để import đề từ PDF/ảnh bằng AI', action: 'Xem hướng dẫn lấy khóa' },
     { id: 'class', done: hasClass, text: 'Tạo lớp học đầu tiên để lấy mã tham gia cho học sinh', action: 'Tạo lớp' },
     { id: 'exam', done: hasExam, text: 'Tạo hoặc import đề thi đầu tiên', action: 'Tạo đề' },
+    { id: 'key', done: hasKey, text: SHARED_AI_ENABLED ? 'Tùy chọn: nhập Gemini API Key riêng để import đề từ PDF/ảnh (nếu không có, dùng AI dùng chung)' : 'Tùy chọn: nhập Gemini API Key để AI đọc đề từ PDF/ảnh', action: 'Xem hướng dẫn lấy khóa' },
   ];
   const doneCount = steps.filter((s) => s.done).length;
   return `
@@ -433,38 +435,38 @@ async function renderAdminDashboard(container, admin) {
   container.innerHTML = `
     <div class="stack">
       <div id="onboarding-slot"></div>
-      <div class="card row-between" style="flex-wrap:wrap; gap:1rem;">
+      <div class="card row-between admin-head" style="flex-wrap:wrap; gap:1rem;">
         <div>
           <h1 style="margin:0; font-size:1.35rem;">Bảng điều khiển giáo viên</h1>
-          <p class="muted" style="margin:0.25rem 0 0; font-size:0.9rem;">
+          <p class="muted admin-greeting" style="margin:0.25rem 0 0; font-size:0.9rem;">
             Xin chào <strong>${escapeHtml(admin.email || 'Admin')}</strong> ·
             <strong>${classes.length}</strong> lớp · <strong>${exams.length}</strong> đề
           </p>
           ${renderPlanBar(plan)}
         </div>
-        <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+        <div class="row admin-actions" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-ai-settings">
-            ⚙️ Cấu hình AI đọc đề ${savedApiKey ? '✅' : ''}
+            ⚙️ AI đọc đề ${savedApiKey ? '✅' : ''}
           </button>
           <button type="button" class="btn btn-primary" id="btn-create-new-exam">
-            + Tạo / Import Đề Mới
+            + Tạo đề mới
           </button>
           <button type="button" class="btn btn-outline" id="btn-admin-logout">Đăng xuất</button>
         </div>
       </div>
 
-      <div class="tabs" role="tablist" style="display:flex; gap:0.5rem; border-bottom:1px solid var(--border, #e2e8f0); padding-bottom:0.5rem; flex-wrap:wrap;">
+      <div class="tabs admin-tabs" role="tablist">
         <button type="button" class="btn ${adminState.activeTab === 'exams' ? 'btn-primary' : 'btn-outline'}" data-tab="exams">
-          📚 Danh sách đề thi (${exams.length})
+          📚 Đề thi (${exams.length})
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'editor' ? 'btn-primary' : 'btn-outline'}" data-tab="editor">
-          ✏️ Soạn thảo & Bàn duyệt Import
+          ✏️ Soạn đề
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'classes' ? 'btn-primary' : 'btn-outline'}" data-tab="classes">
-          🏫 Lớp học (${classes.length})
+          🏫 Lớp (${classes.length})
         </button>
         <button type="button" class="btn ${adminState.activeTab === 'submissions' ? 'btn-primary' : 'btn-outline'}" data-tab="submissions">
-          📝 Bài nộp & Chấm tự luận 
+          📝 Bài nộp
         </button>
       </div>
 
@@ -677,7 +679,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
     tabContainer.innerHTML = `
       <div class="card" style="text-align:center; padding:2.5rem 1rem;">
         <h3>Chưa có đề thi nào</h3>
-        <p class="muted">Hãy nhấn "+ Tạo / Import Đề Mới" để nhập đề từ file DOCX, PDF, JSON, CSV hoặc văn bản.</p>
+        <p class="muted">Hãy nhấn "+ Tạo đề mới" để nhập đề từ file DOCX, PDF, JSON, CSV hoặc văn bản.</p>
       </div>
     `;
     return;
@@ -702,7 +704,7 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
                 Cập nhật: ${formatDateTime(exam.updatedAt || exam.createdAt)}
               </p>
             </div>
-            <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+            <div class="row exam-actions" style="gap:0.5rem; flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" data-assign-exam="${escapeHtml(exam.id)}">📨 Giao cho lớp</button>
               <button type="button" class="btn btn-outline" data-edit-exam="${escapeHtml(exam.id)}">✏️ Sửa / Duyệt câu hỏi</button>
               <button type="button" class="btn btn-outline" data-print-exam="${escapeHtml(exam.id)}">🖨️ Trộn đề &amp; in</button>
@@ -1017,9 +1019,10 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
       <div id="staging-questions-list" class="stack"></div>
       ${
         draft.questions.length
-          ? `<div class="card row-between" style="position:sticky; bottom:0.75rem; z-index:25; background:#ffffff; border:2px solid #bfdbfe; flex-wrap:wrap; gap:0.75rem;">
-              <span class="muted" style="font-size:0.88rem;">Hoàn tất kiểm tra ${draft.questions.length} câu?</span>
-              <button type="button" class="btn btn-primary" id="btn-save-exam-bottom">💾 Lưu Đề Thi (${draft.questions.length} câu)</button>
+          ? `<div id="editor-bar" class="card editor-bar">
+              <div id="question-index" class="question-index" hidden></div>
+              <button type="button" class="btn btn-outline" id="btn-question-index" aria-expanded="false" aria-controls="question-index">☰ Mục lục câu</button>
+              <button type="button" class="btn btn-primary" id="btn-save-exam-bottom">💾 Lưu đề (${draft.questions.length} câu)</button>
             </div>`
           : ''
       }
@@ -1246,6 +1249,23 @@ function renderEditorTab(tabContainer, rootContainer, admin) {
     }
   });
 
+  const indexBox = tabContainer.querySelector('#question-index');
+  const indexToggle = tabContainer.querySelector('#btn-question-index');
+  const showIndex = (open) => {
+    indexBox.hidden = !open;
+    indexToggle.setAttribute('aria-expanded', String(open));
+  };
+  indexToggle?.addEventListener('click', () => showIndex(indexBox.hidden));
+  indexBox?.addEventListener('click', (e) => {
+    const jump = e.target.closest('[data-jump]');
+    if (!jump) return;
+    const card = tabContainer.querySelector(`#staging-questions-list [data-q-index="${jump.dataset.jump}"]`);
+    showIndex(false);
+    if (!card) return;
+    card.style.display = ''; // đang lọc "chỉ câu cần kiểm tra" thì vẫn mở được câu được chọn
+    card.scrollIntoView({ block: 'start' });
+  });
+
   const bottomSaveBtn = tabContainer.querySelector('#btn-save-exam-bottom');
   if (bottomSaveBtn) {
     bottomSaveBtn.addEventListener('click', () => {
@@ -1436,6 +1456,14 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
       adminState.checkOnlyIssues = e.target.checked;
       renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
     });
+  }
+
+  const indexBox = tabContainer.querySelector('#question-index');
+  if (indexBox) {
+    indexBox.innerHTML = draft.questions.map((_, i) => {
+      const level = check.items[i]?.level || 'ok';
+      return `<button type="button" data-jump="${i}" aria-label="Đi tới câu ${i + 1}" style="border-left:4px solid ${CHECK_LEVEL_COLOR[level]};">${i + 1}</button>`;
+    }).join('');
   }
 
   if (!draft.questions.length) {
@@ -2040,13 +2068,16 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-export-xlsx">📊 Xuất Excel (.xlsx)</button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
+          <button type="button" class="btn btn-outline" id="btn-jump-stats" hidden>📈 Xem thống kê</button>
         </div>
       </div>
-      <div id="score-box"></div>
-      <div id="item-box"></div>
-      <div id="redo-stats-box"></div>
-      <div id="stats-box" class="card muted">Đang tính thống kê...</div>
       <div id="attempt-list" class="stack"><div class="muted">Đang tải bài nộp...</div></div>
+      <div id="analytics" class="stack" hidden>
+        <div id="score-box"></div>
+        <div id="item-box"></div>
+        <div id="redo-stats-box"></div>
+        <div id="stats-box" class="card muted">Đang tính thống kê...</div>
+      </div>
     </div>
   `;
 
@@ -2061,13 +2092,21 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
 
   const showStats = (stats) => {
     const statsBox = tabContainer.querySelector('#stats-box');
+    // Chưa ai nộp thì không hiện gì thêm: bảng toàn số 0 không giúp được giáo viên
+    tabContainer.querySelector('#analytics').hidden = !stats.submitted;
+    tabContainer.querySelector('#btn-jump-stats').hidden = !stats.submitted;
+    if (!stats.submitted) {
+      statsBox.innerHTML = '';
+      return;
+    }
+    const wasOpen = statsBox.querySelector('details')?.open;
     statsBox.className = 'card stack';
     statsBox.innerHTML = `
       <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
         <h3 style="margin:0;">Thống kê đề</h3>
         <span class="muted">Bài đã nộp: <strong>${stats.submitted}</strong> · Điểm trung bình: <strong>${stats.average_score ?? '—'}</strong></span>
       </div>
-      ${stats.questions.length ? `
+      ${stats.questions.length ? `<details ${wasOpen ? 'open' : ''}><summary style="cursor:pointer; font-weight:600; color:#2563eb;">Tỉ lệ đúng từng câu</summary>
       <div style="overflow-x:auto;"><table class="math-table">
         <thead><tr><th>Câu</th><th>Loại</th><th>Điểm</th><th>Số bài làm</th><th>Tỉ lệ đúng</th></tr></thead>
         <tbody>
@@ -2079,9 +2118,12 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
             <td>${q.type === 'essay' || q.correct_rate === null ? '—' : Math.round(q.correct_rate * 100) + '%'}</td>
           </tr>`).join('')}
         </tbody>
-      </table></div>` : ''}
+      </table></div></details>` : ''}
     `;
   };
+  tabContainer.querySelector('#btn-jump-stats').addEventListener('click', () => {
+    tabContainer.querySelector('#analytics').scrollIntoView({ block: 'start' });
+  });
 
   // Phân tích câu hỏi tải riêng: lỗi ở đây không làm hỏng phần còn lại của tab
   const itemBox = tabContainer.querySelector('#item-box');
