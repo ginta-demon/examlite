@@ -236,6 +236,11 @@ test('CSV: nhận đúng cột phương án dù có cột id hoặc tiêu đề 
     ['question_id,question,option_a,option_b,option_c,option_d,correct_answer', '9,Tính 2+2,3,4,5,6,B'],
     ['code,question,answer_a,answer_b,answer_c,answer_d,answer', 'x1,Tính 2+2,3,4,5,6,B'],
     ['Đề bài,A.,B.,C.,D.,Đáp án đúng,Lời giải', 'Tính 2+2,3,4,5,6,B,vì vậy'],
+    ['question,Phuong an A,Phuong an B,Phuong an C,Phuong an D,answer', 'Tính 2+2,3,4,5,6,B'],
+    ['Cau hoi,Dap an A,Dap an B,Dap an C,Dap an D,Dap an dung', 'Tính 2+2,3,4,5,6,B'],
+    ['question,Option A text,Option B text,Option C text,Option D text,answer', 'Tính 2+2,3,4,5,6,B'],
+    ['question,ans_a,ans_b,ans_c,ans_d,answer', 'Tính 2+2,3,4,5,6,B'],
+    ['question,A/,B/,C/,D/,answer', 'Tính 2+2,3,4,5,6,B'],
   ]) assert.deepEqual(read(header + '\n' + row), want, header);
 });
 
@@ -243,6 +248,14 @@ test('CSV: không có cột phương án thì là câu trả lời ngắn', asyn
   const { parseQuizContent } = await load('parser.js');
   const [q] = parseQuizContent('id,question,answer,points\n3,Tính 2+2,4,2', 'csv');
   assert.deepEqual([q.type, q.text, q.correctAnswer, q.points, q.options], ['short_answer', 'Tính 2+2', '4', 2, []]);
+});
+
+test('CSV: không có cột đáp án thì để trống để bước kiểm tra báo lỗi, không tự chọn A', async () => {
+  const { parseQuizContent } = await load('parser.js');
+  const { checkQuestion } = await load('import-check.js');
+  const [q] = parseQuizContent('question,A,B,C,D\nTính 2+2 bằng bao nhiêu,3,4,5,6', 'csv');
+  assert.equal(q.correctAnswer, '');
+  assert.ok(checkQuestion(q).some((i) => i.code === 'mc_answer'));
 });
 
 test('thời gian trong file xuất theo giờ máy, dạng ngày/tháng/năm giờ:phút', async () => {

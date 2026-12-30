@@ -452,8 +452,8 @@ async function flushSave() {
   run.savingPromise = saveProgress(attemptId, snapshot)
     .then(() => {
       if (run && run.attemptId === attemptId) {
-        // Trong lúc gửi có thể học sinh đã chọn thêm: khi đó giữ bản tạm
-        if (!run.dirty) dropUnsent(attemptId);
+        // Chỉ xóa khi bản tạm đúng là bản vừa gửi: học sinh (hoặc tab khác) có thể đã chọn thêm
+        if (JSON.stringify(readUnsent(attemptId)) === JSON.stringify(snapshot)) dropUnsent(attemptId);
         setSaveStatus('Đã lưu lúc ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
     })
@@ -566,7 +566,6 @@ async function submitNow(auto) {
 
 async function showResultPage(container, attemptId) {
   stopRun();
-  dropUnsent(attemptId);
   container.innerHTML = loadingCard('Đang tải kết quả...');
   let result = preloadedResults.get(attemptId);
   preloadedResults.delete(attemptId);
@@ -578,6 +577,8 @@ async function showResultPage(container, attemptId) {
       return;
     }
   }
+  // Chỉ lượt đã nộp mới có kết quả, nên lúc này bản tạm không còn cần
+  dropUnsent(attemptId);
   renderResultView(container, result);
 }
 

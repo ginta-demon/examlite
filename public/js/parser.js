@@ -2324,10 +2324,12 @@ function parseCsvQuestions(csvRaw) {
 
   if (rows.length < 2) return [];
   // Chuẩn hóa tiêu đề: "Đáp án A", "option_a", "A." đều về dạng chữ thường, cách nhau một dấu cách
-  const headers = rows[0].map((h) => h.normalize('NFC').toLowerCase().replace(/[_().:*\[\]-]+/g, ' ').replace(/\s+/g, ' ').trim());
+  // Bỏ dấu tiếng Việt để "Phuong an A" và "Phương án A" như nhau
+  const headers = rows[0].map((h) => h.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g, 'd')
+    .replace(/[_().:*/\[\]-]+/g, ' ').replace(/\s+/g, ' ').trim());
   // Cột phương án phải đúng là "A", "Đáp án A"...: khớp một phần sẽ lấy nhầm "id", "Câu hỏi", "code"
   const optionCols = ['a', 'b', 'c', 'd'].map((letter) => {
-    const pattern = new RegExp('^(?:(?:option|opt|answer|choice|đáp án|phương án|lựa chọn|chọn|pa) ?)?' + letter + '$');
+    const pattern = new RegExp('^(?:(?:option|opt|ans|answer|choice|dap an|phuong an|lua chon|chon|pa) ?)?' + letter + '(?: text)?$');
     return headers.findIndex((h) => pattern.test(h));
   });
   // Các cột khác: ưu tiên trùng khớp hoàn toàn theo thứ tự từ khóa, rồi mới đến khớp một phần
@@ -2341,11 +2343,11 @@ function parseCsvQuestions(csvRaw) {
     return -1;
   };
 
-  const colQ = findCol('question text', 'question', 'câu hỏi', 'đề bài', 'nội dung', 'text');
-  const colAns = findCol('correct answer', 'correct', 'answer', 'đáp án đúng', 'đáp án', 'đáp số');
-  const colPts = findCol('points', 'điểm');
-  const colExp = findCol('explanation', 'lời giải', 'giải thích');
-  const colImg = findCol('image url', 'imageurl', 'image', 'hình');
+  const colQ = findCol('question text', 'question', 'cau hoi', 'de bai', 'noi dung', 'text');
+  const colAns = findCol('correct answer', 'correct', 'answer', 'dap an dung', 'dap an', 'dap so');
+  const colPts = findCol('points', 'diem');
+  const colExp = findCol('explanation', 'loi giai', 'giai thich');
+  const colImg = findCol('image url', 'imageurl', 'image', 'hinh');
 
   return rows.slice(1).map((r, idx) => {
     const opts = optionCols
@@ -2360,7 +2362,8 @@ function parseCsvQuestions(csvRaw) {
       text: normalizeMathText(colQ >= 0 ? r[colQ] : r[0] || ''),
       options: opts,
       subItems: [],
-      correctAnswer: colAns >= 0 ? (r[colAns] || '').trim() : opts.length >= 2 ? 'A' : '',
+      // Không đoán đáp án: để trống thì bước kiểm tra sau import sẽ báo
+      correctAnswer: colAns >= 0 ? (r[colAns] || '').trim() : '',
       explanation: colExp >= 0 ? normalizeMathText(r[colExp] || '') : '',
       imageUrl: colImg >= 0 ? sanitizeImageUrl(r[colImg] || '') : ''
     };

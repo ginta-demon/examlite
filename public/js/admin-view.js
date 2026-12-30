@@ -1639,9 +1639,9 @@ function renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, 
       renderStagingQuestionCards(listEl, draft, rootContainer, tabContainer, admin);
     });
 
-    cardEl.querySelector('.q-points-input').addEventListener('change', (e) => {
+    ['change', 'input'].forEach((type) => cardEl.querySelector('.q-points-input').addEventListener(type, (e) => {
       q.points = Math.max(0.1, Number(e.target.value) || 1);
-    });
+    }));
 
     cardEl.querySelectorAll('.q-mc-opt').forEach((optInput) => {
       optInput.addEventListener('input', () => {
