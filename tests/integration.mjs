@@ -549,6 +549,98 @@ async function main() {
   await admin.auth.admin.deleteUser(uid1);
   await admin.auth.admin.deleteUser(uidTS);
 
+  // ---------- Làm lại câu sai ----------
+  {
+    const tR = mk();
+    must(await tR.auth.signUp({ email: 'redo' + stamp + '@example.test', password: PW }), 'signup redo teacher');
+    const tRid = (await tR.auth.getUser()).data.user.id;
+    const cls = must(await tR.from('classes').insert({ teacher_id: tRid, name: 'Lớp sửa sai' }).select().single(), 'class R');
+    const cls2 = must(await tR.from('classes').insert({ teacher_id: tRid, name: 'Lớp khác' }).select().single(), 'class R2');
+    const exam = must(await tR.rpc('save_exam', { p_exam: buildExam() }), 'save R');
+    const rows = must(await tR.from('questions').select('id, type').eq('exam_id', exam), 'questions R');
+    const q = Object.fromEntries(rows.map((r) => [r.type, r.id]));
+    const asg = must(await tR.rpc('assign_exam', { p_exam_id: exam, p_class_id: cls.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 3 }), 'assign R');
+
+    const hs = mk();
+    must(await hs.auth.signInAnonymously(), 'anon R1');
+    must(await hs.rpc('join_class', { p_code: cls.join_code, p_name: 'Sửa Sai', p_info: '' }), 'join R');
+    const first = must(await hs.rpc('start_attempt', { p_assignment_id: asg }), 'start R1').attempt_id;
+    await expectError('sửa sai: chưa nộp thì chưa xem được', hs.rpc('get_redo', { p_attempt_id: first }), 'not_submitted');
+    must(await hs.rpc('save_progress', { p_attempt_id: first, p_answers: {
+      [q.multiple_choice]: 'A',
+      [q.true_false]: { a: true, b: true, c: true, d: false },
+      [q.short_answer]: '2,33',
+      [q.essay]: 'bài làm',
+    } }), 'save R1');
+    must(await hs.rpc('submit_attempt', { p_attempt_id: first }), 'submit R1');
+
+    const redo = must(await hs.rpc('get_redo', { p_attempt_id: first }), 'get_redo');
+    check('sửa sai: chỉ gồm câu sai, không có tự luận', redo.allowed === true && redo.items.length === 2
+      && redo.items.every((i) => [q.multiple_choice, q.true_false].includes(i.question_id) && i.tries === 0 && i.fixed === false && i.reason === null), JSON.stringify(redo));
+    check('sửa sai: get_redo không trả đáp án', !/answer|explanation/.test(JSON.stringify(redo)));
+
+    const answer = (client, attempt, question, value) => client.rpc('submit_redo', { p_attempt_id: attempt, p_question_id: question, p_answer: value });
+    await expectError('sửa sai: câu đã đúng không làm lại', answer(hs, first, q.short_answer, '2,33'), 'not_in_redo');
+    await expectError('sửa sai: câu tự luận không làm lại', answer(hs, first, q.essay, 'x'), 'not_in_redo');
+    await expectError('sửa sai: câu trả lời quá dài bị từ chối', answer(hs, first, q.multiple_choice, 'B'.repeat(5000)), 'answers_too_large');
+    const wrongTry = must(await answer(hs, first, q.multiple_choice, 'C'), 'redo wrong');
+    const rightTry = must(await answer(hs, first, q.multiple_choice, 'B'), 'redo right');
+    check('sửa sai: server chấm và đếm lượt thử', wrongTry.correct === false && wrongTry.tries === 1 && rightTry.correct === true && rightTry.tries === 2, JSON.stringify([wrongTry, rightTry]));
+    const tfPart = must(await answer(hs, first, q.true_false, { a: true, b: true, c: true, d: false }), 'redo tf');
+    check('sửa sai: đúng/sai phải đúng cả bốn ý', tfPart.correct === false);
+
+    must(await hs.rpc('set_redo_reason', { p_attempt_id: first, p_question_id: q.multiple_choice, p_reason: 'careless' }), 'reason');
+    await expectError('sửa sai: lý do lạ bị từ chối', hs.rpc('set_redo_reason', { p_attempt_id: first, p_question_id: q.multiple_choice, p_reason: 'bogus' }), 'invalid_reason');
+    await expectError('sửa sai: không ghi lý do cho câu đúng', hs.rpc('set_redo_reason', { p_attempt_id: first, p_question_id: q.short_answer, p_reason: 'time' }), 'not_in_redo');
+    const after = must(await hs.rpc('get_redo', { p_attempt_id: first }), 'get_redo 2');
+    const mcState = after.items.find((i) => i.question_id === q.multiple_choice);
+    check('sửa sai: lưu trạng thái đã sửa và lý do', mcState.fixed === true && mcState.tries === 2 && mcState.reason === 'careless', JSON.stringify(mcState));
+
+    const hs2 = mk();
+    must(await hs2.auth.signInAnonymously(), 'anon R2');
+    await expectError('sửa sai: không xem được bài người khác', hs2.rpc('get_redo', { p_attempt_id: first }), 'attempt_not_found');
+    await expectError('sửa sai: không trả lời hộ bài người khác', answer(hs2, first, q.multiple_choice, 'B'), 'attempt_not_found');
+    await expectError('sửa sai: khách chưa đăng nhập bị từ chối', mk().rpc('get_redo', { p_attempt_id: first }), 'permission denied');
+    const direct = await hs.from('redo_items').select('*');
+    check('sửa sai: học sinh không đọc trực tiếp bảng', !!direct.error || direct.data.length === 0, JSON.stringify(direct.data));
+    const forged = await hs.from('redo_items').insert({ student_id: tRid, question_id: q.essay });
+    check('sửa sai: học sinh không ghi trực tiếp bảng', !!forged.error);
+
+    const statsOf = async (classId = null) => must(await tR.rpc('redo_stats', { p_exam_id: exam, p_class_id: classId }), 'redo_stats');
+    const stats = await statsOf();
+    const statMc = stats.questions.find((x) => x.question_id === q.multiple_choice);
+    const statTf = stats.questions.find((x) => x.question_id === q.true_false);
+    check('thống kê sửa sai theo câu', stats.questions.length === 2 && statMc.wrong === 1 && statMc.fixed === 1 && statMc.reasons.careless === 1 && statTf.wrong === 1 && statTf.fixed === 0, JSON.stringify(stats));
+    check('thống kê sửa sai theo bài nộp', stats.attempts.length === 1 && stats.attempts[0].attempt_id === first && stats.attempts[0].wrong === 2 && stats.attempts[0].fixed === 1, JSON.stringify(stats.attempts));
+    const otherClass = await statsOf(cls2.id);
+    check('thống kê sửa sai lọc theo lớp', otherClass.questions.length === 0 && otherClass.attempts.length === 0);
+    await expectError('thống kê sửa sai: giáo viên khác không xem được', tB.rpc('redo_stats', { p_exam_id: exam, p_class_id: null }), 'not_found');
+    await expectError('thống kê sửa sai: học sinh không xem được', hs.rpc('redo_stats', { p_exam_id: exam, p_class_id: null }), 'not_found');
+
+    // Lượt 2 lại sai câu trắc nghiệm: phải sửa lại
+    const second = must(await hs.rpc('start_attempt', { p_assignment_id: asg }), 'start R2').attempt_id;
+    must(await hs.rpc('submit_attempt', { p_attempt_id: second }), 'submit R2');
+    const redo2 = must(await hs.rpc('get_redo', { p_attempt_id: second }), 'get_redo lượt 2');
+    check('sửa sai: câu bỏ trống tính là sai, lượt mới phải sửa lại', redo2.items.length === 3 && redo2.items.every((i) => i.fixed === false), JSON.stringify(redo2));
+
+    // Đề chỉ hiện đúng/sai: chỉ làm lại được khi mọi đợt giao đã đóng
+    const allowed = async () => must(await hs.rpc('get_redo', { p_attempt_id: first }), 'allowed');
+    must(await tR.from('exams').update({ show_solutions_after_submit: false }).eq('id', exam), 'hide solutions');
+    const hidden = await allowed();
+    check('sửa sai: đề chưa đóng và ẩn lời giải thì chưa cho làm lại', hidden.allowed === false && hidden.items.length === 0, JSON.stringify(hidden));
+    await expectError('sửa sai: không dò đáp án khi đề chưa đóng', answer(hs, first, q.multiple_choice, 'B'), 'redo_not_allowed');
+    await expectError('sửa sai: không ghi lý do khi chưa cho làm lại', hs.rpc('set_redo_reason', { p_attempt_id: first, p_question_id: q.multiple_choice, p_reason: 'time' }), 'redo_not_allowed');
+    must(await tR.from('exam_assignments').update({ closes_at: past }).eq('id', asg), 'close');
+    check('sửa sai: đề đã đóng thì cho làm lại', (await allowed()).allowed === true);
+    const asg2 = must(await tR.rpc('assign_exam', { p_exam_id: exam, p_class_id: cls2.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 1 }), 'assign R2');
+    check('sửa sai: còn lớp khác đang làm thì chưa cho', (await allowed()).allowed === false, asg2);
+    must(await tR.from('exam_assignments').delete().eq('id', asg2), 'unassign');
+    must(await tR.from('exams').update({ show_solutions_after_submit: true, show_item_results: false }).eq('id', exam), 'score only');
+    check('sửa sai: chỉ hiện điểm thì không cho làm lại', (await allowed()).allowed === false);
+
+    for (const c of [hs, hs2, tR]) await admin.auth.admin.deleteUser((await c.auth.getUser()).data.user.id);
+  }
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);

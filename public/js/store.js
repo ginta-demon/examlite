@@ -396,6 +396,10 @@ export async function getItemAnalysis(examId, classId) {
   return unwrap(await teacher().rpc('item_analysis', { p_exam_id: examId, p_class_id: classId || null }));
 }
 
+export async function getRedoStats(examId, classId) {
+  return unwrap(await teacher().rpc('redo_stats', { p_exam_id: examId, p_class_id: classId || null }));
+}
+
 /* ==================== HỌC SINH (ẨN DANH) ==================== */
 
 // Tạo phiên ẩn danh nếu chưa có. Mỗi trình duyệt là một học sinh.
@@ -461,4 +465,19 @@ export async function submitAttempt(attemptId) {
 export async function getResult(attemptId) {
   await ensureStudent();
   return unwrap(await student().rpc('get_result', { p_attempt_id: attemptId }));
+}
+
+export async function getRedo(attemptId) {
+  await ensureStudent();
+  return unwrap(await student().rpc('get_redo', { p_attempt_id: attemptId }));
+}
+
+export async function submitRedo(attemptId, questionId, answer) {
+  await ensureStudent();
+  return unwrap(await student().rpc('submit_redo', { p_attempt_id: attemptId, p_question_id: questionId, p_answer: answer }));
+}
+
+export async function setRedoReason(attemptId, questionId, reason) {
+  await ensureStudent();
+  unwrap(await student().rpc('set_redo_reason', { p_attempt_id: attemptId, p_question_id: questionId, p_reason: reason }));
 }
