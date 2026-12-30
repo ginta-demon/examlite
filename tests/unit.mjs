@@ -401,6 +401,23 @@ test('sửa sai: ô nhắc ở trang kết quả theo số câu còn lại và q
   assert.ok(locked.includes('sau khi đề đã đóng') && !locked.includes('#redo='));
 });
 
+test('thống kê sửa sai cho giáo viên: câu sai nhiều trước, kèm số đã sửa và lý do hay gặp', async () => {
+  const { redoStatsHtml } = await load('item-analysis-view.js');
+  const questions = [
+    { question_id: 'a', position: 3, wrong: 2, fixed: 0, reasons: {} },
+    { question_id: 'b', position: 12, wrong: 18, fixed: 11, reasons: { misread: 7, careless: 3 } },
+    { question_id: 'c', position: 5, wrong: 2, fixed: 1, reasons: { careless: 1, time: 1 } },
+  ];
+  const html = redoStatsHtml({ questions, attempts: [] });
+  assert.ok(html.includes('Câu 12: 18 em sai · 11 đã sửa được · hay gặp nhất: Đọc nhầm đề (7)'), html);
+  assert.ok(html.includes('Câu 3: 2 em sai · 0 đã sửa được<'), html);
+  assert.ok(html.includes('hay gặp nhất: Ẩu, Hết giờ (1)'), html);
+  assert.ok(html.indexOf('Câu 12:') < html.indexOf('Câu 3:') && html.indexOf('Câu 3:') < html.indexOf('Câu 5:'));
+  assert.equal(redoStatsHtml({ questions: [], attempts: [] }), '');
+  const many = redoStatsHtml({ questions: Array.from({ length: 8 }, (_, i) => ({ question_id: 'q' + i, position: i + 1, wrong: 1, fixed: 0, reasons: {} })), attempts: [] });
+  assert.ok(many.includes('<details') && many.includes('Còn 3 câu'), many);
+});
+
 test('tài khoản học sinh: kiểm tra tên, mật khẩu và thanh tài khoản không chèn được HTML', async () => {
   const { checkAccountInput, accountBarHtml } = await load('student-account.js');
   assert.equal(checkAccountInput('  An.Nguyen ', 'matkhau', 'matkhau'), '');
