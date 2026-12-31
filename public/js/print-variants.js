@@ -5,6 +5,15 @@ import { linkedBlocks, relabelFields } from './question-refs.js';
 const LETTERS = ['A', 'B', 'C', 'D'];
 export const MAX_VARIANTS = 8;
 
+// Tên các phần của đề, dùng chung cho bản in và file Word
+export const PART_TITLES = {
+  multiple_choice: 'Trắc nghiệm nhiều phương án lựa chọn',
+  true_false: 'Trắc nghiệm đúng sai',
+  short_answer: 'Trả lời ngắn',
+  essay: 'Tự luận',
+};
+export const ROMAN = ['I', 'II', 'III', 'IV'];
+
 // Bộ sinh số giả ngẫu nhiên mulberry32: cùng seed cho cùng kết quả, nên in lại ra đúng đề cũ.
 export function seededRandom(seed) {
   let a = seed >>> 0;
