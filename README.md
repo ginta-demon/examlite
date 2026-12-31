@@ -2,7 +2,7 @@
 
 Giao diện HTML/JS thuần (không cần bước build), backend là **Supabase** (Postgres + Auth + RLS + RPC), triển khai tĩnh trên **Vercel**.
 
-Phiên bản hiện tại: **1.3.0** (lớp học bằng mã/link mời, giao đề có khung giờ và số lượt, chấm trên server, trộn đề trực tuyến và in nhiều mã đề, phổ điểm và xếp hạng, gói Pro bằng mã kích hoạt).
+Phiên bản hiện tại: **1.3.0** (lớp học bằng mã/link mời, giao đề có khung giờ và số lượt, mật khẩu vào thi, giới hạn số lần rời trang, gia hạn riêng từng học sinh, chấm trên server, trộn đề trực tuyến, in hoặc tải Word nhiều mã đề, phổ điểm và xếp hạng, gói Pro bằng mã kích hoạt).
 
 ## 1. Chạy thử trên máy (miễn phí)
 
@@ -42,7 +42,8 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 ## 3. Kiến trúc và bảo mật
 
 - Đáp án và lời giải nằm ở bảng `question_keys`. RLS chỉ cho giáo viên sở hữu đề đọc bảng này.
-- Học sinh không đọc trực tiếp bảng nào. Mọi thao tác đi qua RPC: `join_class`, `my_assignments`, `start_attempt`, `save_progress`, `submit_attempt`, `get_result`, `create_student_account`, `get_redo`, `submit_redo`, `set_redo_reason`.
+- Học sinh không đọc trực tiếp bảng nào. Mọi thao tác đi qua RPC: `join_class`, `my_assignments`, `start_attempt`, `save_progress`, `log_tab_switch`, `submit_attempt`, `get_result`, `create_student_account`, `get_redo`, `submit_redo`, `set_redo_reason`.
+- Mật khẩu vào thi và giới hạn rời trang được kiểm tra trên server (`start_attempt`, `log_tab_switch`). Gia hạn riêng nằm ở bảng `assignment_overrides`, chỉ giáo viên sở hữu lần giao đề đọc/ghi được; gia hạn chỉ nới ra, không rút ngắn.
 - Điểm được chấm trên server (`grade_question`, `submit_attempt`). Trình duyệt học sinh không gửi điểm.
 - Mỗi giáo viên chỉ thấy lớp, đề và bài nộp của mình (RLS theo `teacher_id`).
 - Hàm nội bộ đã bị thu hồi quyền EXECUTE khỏi `anon` và `authenticated`; chỉ các RPC cần thiết được cấp quyền.
@@ -54,8 +55,9 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - Không đăng nhập thì lượt làm bài gắn với phiên ẩn danh của trình duyệt: xóa dữ liệu trình duyệt hoặc đổi máy được tính như học sinh mới và có thể làm thêm lượt. Tài khoản học sinh không bắt buộc nên giới hạn lượt chưa được khóa chặt.
 - Tài khoản học sinh chưa có khôi phục mật khẩu và chưa tự xóa được.
 - Hình ảnh đề thi đang lưu dạng base64 trong database. Nên chuyển sang Supabase Storage khi dữ liệu lớn lên.
-- Chống gian lận: ghi nhận số lần rời tab và trộn đề theo từng lượt làm; không chặn rời tab, không giám sát camera.
-- Đề in ra có tối đa 8 mã; chưa chấm phiếu trắc nghiệm giấy bằng ảnh.
+- Chống gian lận: trộn đề theo lượt làm, mật khẩu vào thi, đếm số lần rời trang và tự nộp khi vượt giới hạn giáo viên đặt. Đây là rào cản, không phải bảo đảm: việc phát hiện rời trang dựa vào trình duyệt học sinh (người rành kỹ thuật vẫn vượt được), mất mạng đúng lúc rồi đóng trang thì không được đếm, không chặn được thiết bị thứ hai, không giám sát camera. Khóa màn hình điện thoại cũng tính là rời trang. Mật khẩu vào thi không giới hạn số lần thử, nên đừng dùng mật khẩu quá ngắn.
+- Đề in hoặc tải Word có tối đa 8 mã; chưa chấm phiếu trắc nghiệm giấy bằng ảnh.
+- File Word: công thức thành công thức Word sửa được; công thức không chuyển được giữ nguyên mã LaTeX và có thông báo số lượng.
 - Khi đảo câu, các câu nhắc đến nhau ("ở Câu 23", "Câu 2 đến Câu 4") đi thành một cụm và được đánh lại số. Chỉ nhận diện trong đề bài, qua số câu ("Câu 3", "ở/của/như/tại/từ/cho câu 3", "các câu hỏi từ 2 đến 4"). Cách viết không có số ("bài trên", "hình ở trên") không được nhận diện. Trang soạn đề liệt kê các cụm đã nhận diện để kiểm tra trước khi giao.
 - Dữ liệu cũ trên Firebase không được chuyển sang. Đề cần nhập lại bằng chức năng import.
 - Khóa Gemini riêng của giáo viên vẫn lưu trong trình duyệt. Khi bật AI dùng chung, khóa dùng chung nằm trên server (secret `GEMINI_API_KEY`).
@@ -68,7 +70,7 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - AI dùng chung (khi bật): 30 lượt mỗi giáo viên mỗi tháng, đếm bằng `ai_consume()` (hằng số `_ai_monthly_limit()`). Mỗi lần gọi Gemini, kể cả lần thử lại, đều tính một lượt.
 - Ngân hàng câu hỏi: lưu câu từ editor (nút "Lưu vào ngân hàng") và thêm lại vào đề khác. Chỉ chủ sở hữu xem được.
 - Xuất điểm: tab Bài nộp có CSV và Excel (.xlsx, hai sheet: điểm từng bài nộp và tỉ lệ đúng từng câu).
-- **Gói Pro**: không giới hạn số đề, phân tích câu hỏi và thống kê sửa sai (chặn ở server, `pro_required`), in tới 8 mã đề (gói miễn phí 2, chỉ chặn trên giao diện), AI dùng chung 300 lượt/tháng. 7 ngày dùng thử có đủ các quyền này, trừ hạn mức AI dùng chung (vẫn 30 lượt/tháng). Chưa có cổng thanh toán; bán bằng mã kích hoạt. Sau khi nhận tiền, chủ hệ thống tạo mã trong **SQL Editor** rồi gửi cho giáo viên:
+- **Gói Pro**: không giới hạn số đề, phân tích câu hỏi và thống kê sửa sai (chặn ở server, `pro_required`), in và tải Word tới 8 mã đề (gói miễn phí 2, chỉ chặn trên giao diện), AI dùng chung 300 lượt/tháng. 7 ngày dùng thử có đủ các quyền này, trừ hạn mức AI dùng chung (vẫn 30 lượt/tháng). Chưa có cổng thanh toán; bán bằng mã kích hoạt. Sau khi nhận tiền, chủ hệ thống tạo mã trong **SQL Editor** rồi gửi cho giáo viên:
   ```sql
   select public.create_license_code(365, 'ghi chú: người mua, ngày');
   ```
@@ -84,6 +86,8 @@ public/js/store.js      lớp truy cập dữ liệu (Supabase client + RPC)
 public/js/student-view.js  học sinh: vào lớp, làm bài, kết quả
 public/js/student-account.js  tạo tài khoản, đăng nhập, đăng xuất phía học sinh
 public/js/redo-view.js     làm lại câu sai
+public/js/assign-rules.js  quy định thi và gia hạn riêng trong hộp thoại giao đề
+public/js/docx-export.js   dựng file Word (công thức OMML) cho đề và đáp án
 public/js/admin-view.js    giáo viên: đề, lớp, giao đề, bài nộp, thống kê
 supabase/migrations/    schema, RLS, hàm chấm điểm và RPC
 supabase/config.toml    cấu hình Supabase local

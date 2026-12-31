@@ -16,6 +16,7 @@ import {
   deleteClass,
   listRoster,
   listAssignments,
+  listAssignmentRules,
   assignExam,
   unassignExam,
   listAttempts,
@@ -31,6 +32,7 @@ import {
 import { freeFeatures, proFeatures, proPriceHtml, contactHtml, FREE_VARIANTS } from './plans.js';
 import { summarizeScores, classNamesOf } from './score-stats.js';
 import { openPrintDialog } from './print-exam.js';
+import { rulesFieldsHtml, readRules, mountOverrides } from './assign-rules.js';
 import { MAX_VARIANTS } from './print-variants.js';
 import { describeBlocks } from './question-refs.js';
 import {
@@ -790,8 +792,9 @@ function renderExamsTab(tabContainer, exams, rootContainer, admin) {
 async function openAssignDialog(exam) {
   let classes;
   let existing;
+  let rules;
   try {
-    [classes, existing] = await Promise.all([listClasses(), listAssignments(exam.id)]);
+    [classes, existing, rules] = await Promise.all([listClasses(), listAssignments(exam.id), listAssignmentRules(exam.id)]);
   } catch (err) {
     showToast(friendlyError(err), 'error');
     return;
@@ -826,7 +829,7 @@ async function openAssignDialog(exam) {
               </label>`).join('')}
           </div>`
         : '<p class="muted">Bạn chưa có lớp nào. Hãy tạo lớp ở tab "Lớp học" trước.</p>'}
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+      <div class="assign-window-grid">
         <div class="field"><label for="assign-open">Mở từ (tùy chọn)</label>
           <input type="datetime-local" id="assign-open" value="${toLocalInput(first?.opens_at)}"></div>
         <div class="field"><label for="assign-close">Đóng lúc (tùy chọn)</label>
@@ -834,6 +837,7 @@ async function openAssignDialog(exam) {
       </div>
       <div class="field"><label for="assign-max">Số lượt làm bài tối đa mỗi học sinh (1–20)</label>
         <input type="number" id="assign-max" min="1" max="20" value="${first?.max_attempts || 1}"></div>
+      ${rules ? rulesFieldsHtml(rules.find((r) => r.id === first?.id)) + '<div id="assign-extend"></div>' : ''}
       <div class="row-between" style="margin-top:0.5rem;">
         <button type="button" class="btn btn-outline" id="assign-cancel">Hủy</button>
         <button type="submit" class="btn btn-primary" ${classes.length && (!isDraft || existing.length) ? '' : 'disabled'}>Lưu giao đề</button>
@@ -844,6 +848,11 @@ async function openAssignDialog(exam) {
   enableDialogBackdropClose(dialog);
   dialog.addEventListener('close', () => dialog.remove());
   dialog.querySelector('#assign-cancel').addEventListener('click', () => dialog.close());
+  if (rules && existing.length) {
+    mountOverrides(dialog.querySelector('#assign-extend'), exam.id, existing.map((x) => ({
+      id: x.id, classId: x.class_id, className: x.classes?.name || 'Lớp', closesAt: x.closes_at,
+    })));
+  }
 
   dialog.querySelector('#assign-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -861,7 +870,7 @@ async function openAssignDialog(exam) {
     const chosen = [...dialog.querySelectorAll('.assign-class:checked')].map((el) => el.value);
     try {
       for (const classId of chosen) {
-        await assignExam({ examId: exam.id, classId, opensAt, closesAt, maxAttempts });
+        await assignExam({ examId: exam.id, classId, opensAt, closesAt, maxAttempts, rules: rules ? readRules(dialog) : undefined });
       }
       for (const a of existing) {
         if (!chosen.includes(a.class_id)) await unassignExam(a.id);

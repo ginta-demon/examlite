@@ -667,6 +667,149 @@ async function main() {
     for (const c of [hs, hs2, tR]) await admin.auth.admin.deleteUser((await c.auth.getUser()).data.user.id);
   }
 
+  // ---------- Kiểm soát thi: mật khẩu, giới hạn rời trang, gia hạn riêng ----------
+  {
+    const made = [];
+    const account = async (name) => {
+      const email = name + stamp + '@example.test';
+      const user = must(await admin.auth.admin.createUser({ email, password: PW, email_confirm: true }), 'tạo ' + name).user;
+      const client = mk();
+      must(await client.auth.signInWithPassword({ email, password: PW }), 'đăng nhập ' + name);
+      made.push(user.id);
+      return { client, id: user.id };
+    };
+    const tc = await account('tc');
+    const tOther = await account('tco');
+    const [e1, e2, e3, e4] = [await account('e1'), await account('e2'), await account('e3'), await account('e4')];
+    const teacher = tc.client;
+    const cls = must(await teacher.from('classes').insert({ teacher_id: tc.id, name: 'Lớp kiểm soát' }).select().single(), 'class C');
+    for (const [i, s] of [e1, e2, e3, e4].entries()) {
+      must(await s.client.rpc('join_class', { p_code: cls.join_code, p_name: 'HS ' + (i + 1), p_info: '' }), 'join C');
+    }
+    const exam = must(await teacher.rpc('save_exam', { p_exam: { ...buildExam(), title: 'Đề kiểm soát ' + stamp, showSolutionAfterSubmit: false } }), 'save C');
+    const mcId = must(await teacher.from('questions').select('id').eq('exam_id', exam).eq('type', 'multiple_choice'), 'mc C')[0].id;
+
+    const inMin = (m) => new Date(Date.now() + m * 60_000).toISOString();
+    const assign = (rules, window = {}) => teacher.rpc('assign_exam', {
+      p_exam_id: exam, p_class_id: cls.id, p_opens_at: null, p_closes_at: window.closes ?? null, p_max_attempts: window.max ?? 3,
+      ...(rules === undefined ? {} : { p_rules: rules }),
+    });
+    const rulesOf = async (id) => must(await teacher.from('exam_assignments').select('max_tab_switches, exam_password').eq('id', id).single(), 'rules');
+    const start = (s, id, password) => s.client.rpc('start_attempt', { p_assignment_id: id, p_option_keys: true, ...(password === undefined ? {} : { p_password: password }) });
+    const attemptRow = async (id) => must(await admin.from('attempts').select('*').eq('id', id).single(), 'attempt row');
+
+    // Mật khẩu vào thi
+    const asg = must(await assign({ password: ' Toan12 ', max_tab_switches: null }), 'assign mật khẩu');
+    check('mật khẩu thi: lưu đã cắt khoảng trắng', (await rulesOf(asg)).exam_password === 'Toan12', JSON.stringify(await rulesOf(asg)));
+    const hidden = await e1.client.from('exam_assignments').select('exam_password');
+    check('mật khẩu thi: học sinh không đọc được bảng giao đề', !hidden.data?.length, JSON.stringify(hidden.data));
+    const listed = must(await e1.client.rpc('my_assignments'), 'my_assignments C').find((a) => a.assignment_id === asg);
+    check('mật khẩu thi: danh sách báo cần mật khẩu mà không lộ mật khẩu', listed.needs_password === true && !JSON.stringify(listed).includes('Toan12'), JSON.stringify(listed));
+    await expectError('mật khẩu thi: thiếu mật khẩu bị từ chối', start(e1, asg), 'password_required');
+    await expectError('mật khẩu thi: sai mật khẩu bị từ chối', start(e1, asg, 'toan13'), 'wrong_password');
+    const opened = must(await start(e1, asg, ' toan12 '), 'start đúng mật khẩu');
+    check('mật khẩu thi: không phân biệt hoa thường', Boolean(opened.attempt_id));
+    const resumed = must(await start(e1, asg), 'resume không mật khẩu');
+    check('mật khẩu thi: làm tiếp không hỏi lại', resumed.attempt_id === opened.attempt_id);
+    must(await e1.client.rpc('submit_attempt', { p_attempt_id: opened.attempt_id }), 'submit e1 đầu');
+    must(await assign(undefined), 'assign kiểu cũ (5 tham số)');
+    check('giao lại đề không gửi quy định thì quy định được giữ nguyên', (await rulesOf(asg)).exam_password === 'Toan12');
+    await expectError('quy định: số lần rời trang âm bị từ chối', assign({ max_tab_switches: -1, password: '' }), 'invalid_rules');
+    await expectError('quy định: số lần rời trang không phải số bị từ chối', assign({ max_tab_switches: 'abc', password: '' }), 'invalid_rules');
+    await expectError('quy định: mật khẩu quá dài bị từ chối', assign({ max_tab_switches: null, password: 'x'.repeat(41) }), 'invalid_rules');
+
+    // Giới hạn số lần rời trang
+    must(await assign({ max_tab_switches: 1, password: '' }), 'assign giới hạn');
+    check('quy định: mật khẩu rỗng là bỏ mật khẩu', (await rulesOf(asg)).exam_password === null);
+    const run2 = must(await start(e2, asg), 'start e2');
+    check('giới hạn rời trang: học sinh được báo giới hạn', run2.max_tab_switches === 1 && run2.tab_switches === 0, JSON.stringify([run2.max_tab_switches, run2.tab_switches]));
+    const leave = (s, id, answers) => s.client.rpc('log_tab_switch', { p_attempt_id: id, ...(answers === undefined ? {} : { p_answers: answers }) });
+    const first = must(await leave(e2, run2.attempt_id, { [mcId]: 'B' }), 'rời trang 1');
+    check('giới hạn rời trang: lần trong hạn chỉ đếm', first.tab_switches === 1 && first.max_tab_switches === 1 && first.submitted === false, JSON.stringify(first));
+    const foreign = must(await leave(e1, run2.attempt_id, { [mcId]: 'A' }), 'rời trang hộ');
+    check('giới hạn rời trang: không tác động được bài người khác', foreign === null && (await attemptRow(run2.attempt_id)).tab_switches === 1, JSON.stringify(foreign));
+    const second = must(await leave(e2, run2.attempt_id, { [mcId]: 'B' }), 'rời trang 2');
+    const after = await attemptRow(run2.attempt_id);
+    check('giới hạn rời trang: vượt hạn thì server tự nộp và chấm bài đã lưu', second.submitted === true && after.submitted_at !== null && Number(after.score) === 1, JSON.stringify([second, after.score]));
+    await expectError('giới hạn rời trang: đã tự nộp thì không lưu thêm', e2.client.rpc('save_progress', { p_attempt_id: run2.attempt_id, p_answers: {} }), 'already_submitted');
+    const again = must(await leave(e2, run2.attempt_id), 'rời trang sau khi nộp');
+    check('giới hạn rời trang: bài đã nộp không đếm thêm', again.submitted === true && again.tab_switches === 2, JSON.stringify(again));
+
+    const run2b = must(await start(e2, asg), 'start e2 lượt 2');
+    const junk = must(await leave(e2, run2b.attempt_id, [1]), 'đáp án sai dạng');
+    check('giới hạn rời trang: đáp án sai dạng vẫn đếm, không ghi đè', junk.tab_switches === 1 && JSON.stringify((await attemptRow(run2b.attempt_id)).answers) === '{}');
+    must(await admin.from('attempts').update({ deadline: inMin(-5) }).eq('id', run2b.attempt_id), 'ép hết giờ');
+    must(await leave(e2, run2b.attempt_id, { [mcId]: 'B' }), 'rời trang sau hạn');
+    const late = await attemptRow(run2b.attempt_id);
+    check('giới hạn rời trang: quá hạn thì không nhận thêm đáp án', JSON.stringify(late.answers) === '{}' && Date.parse(late.submitted_at) <= Date.now() - 4 * 60_000, JSON.stringify(late));
+
+    must(await assign({ max_tab_switches: null, password: '' }), 'bỏ giới hạn');
+    const run4 = must(await start(e4, asg), 'start e4');
+    for (let i = 0; i < 3; i++) must(await leave(e4, run4.attempt_id), 'rời trang không giới hạn');
+    check('không giới hạn: chỉ đếm, không tự nộp', (await attemptRow(run4.attempt_id)).submitted_at === null && (await attemptRow(run4.attempt_id)).tab_switches === 3);
+    must(await e4.client.rpc('submit_attempt', { p_attempt_id: run4.attempt_id }), 'submit e4');
+    must(await assign({ max_tab_switches: 0, password: '' }), 'giới hạn 0');
+    const run4b = must(await start(e4, asg), 'start e4 lượt 2');
+    check('giới hạn 0: rời trang lần đầu là nộp', must(await leave(e4, run4b.attempt_id), 'rời trang').submitted === true);
+
+    // Gia hạn riêng
+    must(await assign({ max_tab_switches: null, password: '' }, { closes: inMin(-1), max: 1 }), 'đóng đề');
+    await expectError('gia hạn: đề đóng thì không vào được', start(e3, asg), 'closed');
+    const grant = (who, values, client = teacher) => client.from('assignment_overrides')
+      .upsert({ assignment_id: asg, student_id: who.id, closes_at: null, extra_attempts: 0, ...values });
+    check('gia hạn: học sinh không tự gia hạn được', Boolean((await grant(e3, { closes_at: inMin(120) }, e3.client)).error));
+    check('gia hạn: giáo viên khác không gia hạn được', Boolean((await grant(e3, { closes_at: inMin(120) }, tOther.client)).error));
+    check('gia hạn: không gia hạn cho người ngoài lớp', Boolean((await grant(tOther, { closes_at: inMin(120) })).error));
+    must(await grant(e3, { closes_at: inMin(30) }), 'gia hạn e3');
+    const peek = await e3.client.from('assignment_overrides').select('*');
+    check('gia hạn: học sinh không đọc được bảng gia hạn', !peek.data?.length, JSON.stringify(peek.data));
+    const mine = must(await e3.client.rpc('my_assignments'), 'my_assignments e3').find((a) => a.assignment_id === asg);
+    check('gia hạn: học sinh được gia hạn thấy đề mở lại với hạn của mình', mine.status === 'open' && mine.can_start === true && Date.parse(mine.closes_at) > Date.now() + 25 * 60_000, JSON.stringify(mine));
+    const other = must(await e1.client.rpc('my_assignments'), 'my_assignments e1').find((a) => a.assignment_id === asg);
+    check('gia hạn: học sinh khác vẫn thấy hạn chung', Date.parse(other.closes_at) < Date.now(), JSON.stringify(other));
+    const run3 = must(await start(e3, asg), 'start e3 được gia hạn');
+    check('gia hạn: hạn làm bài theo hạn riêng', Math.abs(Date.parse(run3.deadline) - Date.parse(mine.closes_at)) < 2000, run3.deadline);
+
+    must(await grant(e3, { closes_at: inMin(180) }), 'gia hạn thêm');
+    const extended = await attemptRow(run3.attempt_id);
+    check('gia hạn khi đang làm: hạn của lượt kéo dài tới đủ thời lượng', Math.abs(Date.parse(extended.deadline) - Date.parse(extended.started_at) - 60 * 60_000) < 2000, JSON.stringify([extended.started_at, extended.deadline]));
+    const saved = must(await e3.client.rpc('save_progress', { p_attempt_id: run3.attempt_id, p_answers: { [mcId]: 'A' } }), 'save e3');
+    check('lưu bài trả về hạn hiện tại để máy học sinh cập nhật', Math.abs(Date.parse(saved?.deadline) - Date.parse(extended.deadline)) < 1000, JSON.stringify(saved));
+    const asked = must(await e3.client.rpc('save_progress', { p_attempt_id: run3.attempt_id, p_answers: null }), 'hỏi hạn');
+    check('hỏi hạn (không gửi đáp án) không ghi đè bài làm', asked.deadline === saved.deadline && (await attemptRow(run3.attempt_id)).answers[mcId] === 'A', JSON.stringify(asked));
+    await expectError('hỏi hạn: không xem được lượt của người khác', e1.client.rpc('save_progress', { p_attempt_id: run3.attempt_id, p_answers: null }), 'attempt_not_found');
+    must(await grant(e3, { closes_at: inMin(5) }), 'rút ngắn');
+    check('gia hạn: sửa hạn ngắn lại không cắt giờ lượt đang làm', (await attemptRow(run3.attempt_id)).deadline === extended.deadline);
+    must(await e3.client.rpc('submit_attempt', { p_attempt_id: run3.attempt_id }), 'submit e3');
+
+    await expectError('gia hạn: hết lượt thì không làm thêm', start(e3, asg), 'no_attempts_left');
+    must(await grant(e3, { closes_at: inMin(30), extra_attempts: 1 }), 'thêm lượt');
+    const more = must(await e3.client.rpc('my_assignments'), 'my_assignments e3 b').find((a) => a.assignment_id === asg);
+    check('gia hạn: cộng thêm lượt làm', more.max_attempts === 2 && more.can_start === true, JSON.stringify(more));
+
+    // Còn người được gia hạn thì đề chưa đóng: chưa cho dò đáp án khi làm lại câu sai
+    const redoAllowed = async () => must(await e3.client.rpc('get_redo', { p_attempt_id: run3.attempt_id }), 'get_redo C').allowed;
+    check('sửa sai: còn bạn được gia hạn thì chưa cho làm lại', (await redoAllowed()) === false);
+    const run3b = must(await start(e3, asg), 'start e3 lượt thêm');
+    must(await e3.client.rpc('submit_attempt', { p_attempt_id: run3b.attempt_id }), 'submit e3b');
+    must(await teacher.from('assignment_overrides').delete().eq('assignment_id', asg), 'bỏ gia hạn');
+    check('sửa sai: bỏ gia hạn rồi thì đề đã đóng hẳn', (await redoAllowed()) === true);
+    await expectError('gia hạn: bỏ gia hạn là đóng lại', start(e3, asg), 'closed');
+
+    // Hạn riêng sớm hơn hạn chung không rút ngắn
+    must(await assign({ max_tab_switches: null, password: '' }, { closes: inMin(120), max: 9 }), 'mở lại');
+    must(await grant(e1, { closes_at: inMin(1) }), 'hạn riêng sớm hơn');
+    must(await e1.client.rpc('submit_attempt', { p_attempt_id: opened.attempt_id }), 'submit e1');
+    const run1b = must(await start(e1, asg), 'start e1');
+    check('gia hạn: hạn riêng không làm ngắn hạn chung', Date.parse(run1b.deadline) > Date.now() + 55 * 60_000, run1b.deadline);
+
+    await expectError('khách chưa đăng nhập không giao được đề', mk().rpc('assign_exam', { p_exam_id: exam, p_class_id: cls.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 1 }), 'permission denied');
+    await expectError('khách chưa đăng nhập không ghi được rời trang', mk().rpc('log_tab_switch', { p_attempt_id: run1b.attempt_id }), 'permission denied');
+    await expectError('khách chưa đăng nhập không bắt đầu được lượt', mk().rpc('start_attempt', { p_assignment_id: asg }), 'permission denied');
+
+    for (const id of made) await admin.auth.admin.deleteUser(id);
+  }
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);

@@ -14,7 +14,8 @@ export function freeFeatures() {
   return [
     `Tối đa ${FREE_EXAM_LIMIT} đề thi (dùng thử không giới hạn 7 ngày đầu)`,
     'Lớp học, giao đề, chấm tự động trên máy chủ',
-    `Trộn đề và in tối đa ${FREE_VARIANTS} mã đề kèm đáp án`,
+    `Trộn đề, in hoặc tải Word tối đa ${FREE_VARIANTS} mã đề kèm đáp án`,
+    'Mật khẩu vào thi, giới hạn rời trang, gia hạn cho từng học sinh',
     'Phổ điểm, xếp hạng, tỉ lệ đúng từng câu, xuất Excel',
     'Học sinh làm lại câu sai',
     'Ngân hàng câu hỏi cá nhân',
@@ -27,7 +28,7 @@ export function proFeatures() {
     'Không giới hạn số đề thi',
     'Phân tích câu hỏi: độ khó, độ phân biệt, phương án gây nhầm',
     'Thống kê sửa sai: câu nào học sinh đã sửa được',
-    `Trộn đề và in tới ${MAX_VARIANTS} mã đề mỗi lần`,
+    `Trộn đề, in hoặc tải Word tới ${MAX_VARIANTS} mã đề mỗi lần`,
     ...(SHARED_AI_ENABLED ? [`AI dùng chung ${PRO_AI_LIMIT} lượt/tháng`] : []),
     'Mọi tính năng của gói miễn phí',
   ];
