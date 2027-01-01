@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { createRequire } from 'node:module';
+
+const katex = createRequire(import.meta.url)('../public/vendor/katex/katex.min.js');
 
 // Repo không khai báo "type": "module" nên nạp module qua data URL; import tương đối được thay đệ quy.
 async function dataUrl(name) {
@@ -491,4 +494,141 @@ test('quyền lợi Pro và giới hạn mã đề được nói rõ trong bản
   assert.match(pro, /sửa sai/);
   assert.match(pro, /8 mã đề/);
   assert.doesNotMatch(free, /Phân tích câu hỏi/);
+});
+
+/* ---------- Xuất Word ---------- */
+
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWK1fAAAAABJRU5ErkJggg==';
+const wordVariants = () => buildVariants([
+  { type: 'multiple_choice', text: 'Cho $y=x^2$ và a<b & c. Chọn **đúng**.\nDòng hai', options: ['$\\frac{1}{2}$', '2', '3', '4'], correctAnswer: 'A', imageUrl: 'data:image/webp;base64,AAAA' },
+  { type: 'true_false', text: 'Xét hàm số', subItems: ['a', 'b', 'c', 'd'].map((key) => ({ key, text: 'ý ' + key, correct: key === 'a' })) },
+  { type: 'short_answer', text: 'Bảng: <table class="math-table"><tr><th colspan="2">$x$</th></tr><tr><td rowspan="2">1</td><td>2</td></tr><tr><td>3 &lt; 4</td></tr></table>', correctAnswer: '$5$|5,0' },
+  { type: 'essay', text: 'Chứng minh $\\khongco{1}$' },
+], { count: 2, shuffleQuestions: false, shuffleOptions: false });
+const meta = { title: 'Đề <thử> & "Toán"', durationMinutes: 45 };
+const images = new Map([['data:image/webp;base64,AAAA', { base64: PNG_1PX, width: 1600, height: 800 }]]);
+
+test('Word: công thức thành công thức Word sửa được', async () => {
+  const { latexToOmml } = await load('docx-export.js');
+  const om = (tex, display = false) => latexToOmml(tex, display, katex);
+  assert.match(om('\\frac{1}{2}'), /^<m:oMath><m:f><m:num>.*1.*<\/m:num><m:den>.*2.*<\/m:den><\/m:f><\/m:oMath>$/);
+  assert.match(om('x^2'), /<m:sSup><m:e>.*x.*<\/m:e><m:sup>.*2.*<\/m:sup><\/m:sSup>/);
+  assert.match(om('\\sqrt[3]{x}'), /<m:rad><m:deg>.*3.*<\/m:deg><m:e>.*x.*<\/m:e><\/m:rad>/);
+  assert.match(om('\\sqrt{x}'), /<m:degHide m:val="1"\/>/);
+  assert.ok(om('\\overrightarrow{AB}').includes('<m:acc><m:accPr><m:chr m:val="' + String.fromCodePoint(0x20d7) + '"/>'));
+  assert.match(om('\\overline{z}'), /<m:bar><m:barPr><m:pos m:val="top"\/>/);
+  assert.match(om('\\begin{cases} x=1\\\\ y=2\\end{cases}'), /<m:d><m:dPr><m:begChr m:val="\{"\/><m:endChr m:val=""\/><\/m:dPr><m:e><m:m>/);
+  assert.match(om('\\begin{pmatrix}1&2\\end{pmatrix}'), /<m:begChr m:val="\("\/><m:endChr m:val="\)"\/>.*<m:mr><m:e>.*1.*<\/m:e><m:e>.*2/);
+  assert.match(om('\\lim_{x\\to 0} f'), /<m:limLow><m:e>.*lim.*<\/m:e><m:lim>/);
+  assert.match(om('\\lim_{x\\to 0} f', true), /<m:limLow>/);
+  // Tích phân, tổng dùng toán tử lớn của Word; biểu thức đứng sau nằm trong toán tử
+  assert.match(om('\\int_0^1 x\\,dx'), /<m:nary><m:naryPr><m:chr m:val="∫"\/><m:limLoc m:val="subSup"\/><\/m:naryPr><m:sub>.*0.*<\/m:sub><m:sup>.*1.*<\/m:sup><m:e>.*x.*d.*<\/m:e><\/m:nary>/);
+  assert.match(om('\\sum_{k=1}^{n} k', true), /<m:chr m:val="∑"\/><m:limLoc m:val="undOvr"\/>/);
+  assert.match(om('\\sum x = 2'), /<\/m:e><\/m:nary><m:r>.*=/); // vế phải nằm ngoài toán tử
+  assert.match(om('\\int f(x)'), /<m:nary>.*<m:subHide m:val="1"\/><m:supHide m:val="1"\/>/);
+  assert.match(om('\\int_0^1'), /<m:sSubSup>/); // không có gì đứng sau thì không để ô trống
+  assert.match(om('\\mathbb{R}'), /<m:scr m:val="double-struck"\/>/);
+  assert.match(om('a<b'), /&lt;/);
+  assert.equal(om('\\khongco{1}'), null);
+  assert.equal(om('\\frac{1'), null);
+});
+
+test('Word: file có đủ mã đề, đáp án, hình, bảng và thoát ký tự đúng', async () => {
+  const { buildDocxFiles } = await load('docx-export.js');
+  const { files, failedFormulas, missingImages } = buildDocxFiles(wordVariants(), meta, { includeKey: true, katex, images });
+  for (const path of ['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/_rels/document.xml.rels']) {
+    assert.ok(typeof files[path] === 'string', 'thiếu ' + path);
+  }
+  const doc = files['word/document.xml'];
+  const text = doc.replace(/<[^>]+>/g, '');
+  for (const s of ['Mã đề 101', 'Mã đề 102', 'Câu 1.', 'PHẦN I.', 'PHẦN IV.', 'Đáp án', 'Đề &lt;thử&gt; &amp; &quot;Toán&quot;', 'a&lt;b &amp; c', '3 &lt; 4', '\\khongco{1}']) {
+    assert.ok(text.includes(s), 'thiếu chữ: ' + s);
+  }
+  assert.doesNotMatch(text, /\*\*|<table|@@/);
+  assert.match(doc, /<w:b\/>(?:(?!<\/w:r>).)*đúng/);
+  assert.match(doc, /<w:gridSpan w:val="2"\/>/);
+  assert.match(doc, /<w:vMerge w:val="restart"\/>/);
+  assert.match(doc, /<w:vMerge\/>/);
+  assert.match(doc, /<m:oMath>/);
+  assert.equal(failedFormulas, 1); // cùng một công thức ở hai mã đề chỉ tính một
+  assert.equal(missingImages, 0);
+  assert.deepEqual(files['word/media/image1.png'], { base64: PNG_1PX });
+  assert.match(files['word/_rels/document.xml.rels'], /Target="media\/image1\.png"/);
+  assert.match(files['[Content_Types].xml'], /Extension="png"/);
+  // Ảnh rộng được thu lại, giữ tỉ lệ 2:1
+  const [, cx, cy] = doc.match(/<wp:extent cx="(\d+)" cy="(\d+)"/);
+  assert.ok(Number(cx) <= 4320000 && Math.abs(Number(cx) / Number(cy) - 2) < 0.01);
+
+  const noKey = buildDocxFiles(wordVariants(), meta, { includeKey: false, katex, images: new Map() });
+  assert.doesNotMatch(noKey.files['word/document.xml'], /Đáp án/);
+  assert.equal(noKey.missingImages, 1);
+  assert.match(noKey.files['word/document.xml'].replace(/<[^>]+>/g, ''), /không nhúng được/);
+});
+
+test('Word: tiếng Việt trong công thức giữ nguyên chữ có dấu', async () => {
+  const { latexToOmml } = await load('docx-export.js');
+  const om = (tex) => latexToOmml(tex, false, katex);
+  const text = (xml) => xml.replace(/<[^>]+>/g, '');
+  for (const word of ['nếu số', 'và khi đó', 'bán kính đáy', 'ấn ế ố ớ ứ ắ']) {
+    const out = om('\\text{' + word + '}');
+    assert.equal(text(out), word, out);
+    assert.doesNotMatch(out, /<m:acc>|<m:limUpp>/);
+  }
+  assert.equal(text(om('x_{đỉnh}')), 'xđỉnh');
+  // Gõ ngoài \\text vẫn giữ đủ dấu, kể cả khi gõ dạng tổ hợp
+  assert.equal(text(om('S_{đáy} + x_{ã}')), 'Sđáy+xã');
+  assert.equal(text(om('h_{đáy}'.normalize('NFD'))), 'hđáy');
+  assert.equal(text(om('\\textbf{Số}')), 'Số');
+  // Dấu phụ toán học vẫn là dấu phụ
+  assert.match(om('\\hat{e}'), /<m:acc>/);
+});
+
+test('Word: \\underset, \\overset, \\mathop giữ đúng cấu trúc', async () => {
+  const { latexToOmml } = await load('docx-export.js');
+  const om = (tex) => latexToOmml(tex, false, katex);
+  assert.match(om('\\underset{x\\to 0}{\\lim} f(x)'), /<m:limLow><m:e>.*lim.*<\/m:e><m:lim>.*x.*0.*<\/m:lim><\/m:limLow>/);
+  assert.match(om('\\underset{[1;3]}{\\max} y'), /<m:limLow>/);
+  assert.match(om('\\overset{\\frown}{AB}'), new RegExp('<m:acc><m:accPr><m:chr m:val="' + String.fromCodePoint(0x23dc) + '"/>'));
+  assert.match(om('\\mathop{\\frac{a}{b}}'), /<m:f>/);
+  assert.match(om('a \\stackrel{f}{\\to} b'), /<m:limUpp>/);
+});
+
+test('Word: xuống dòng, gạch bỏ, khung và đường kẻ bảng trong công thức', async () => {
+  const { latexToOmml, buildDocxFiles } = await load('docx-export.js');
+  const om = (tex) => latexToOmml(tex, false, katex);
+  assert.match(om('a \\\\ b'), /<\/m:oMath><w:r><w:br\/><\/w:r><m:oMath>/);
+  assert.match(om('\\cancel{x}'), /<m:borderBox><m:borderBoxPr><m:hideTop m:val="1"\/><m:hideBot m:val="1"\/><m:hideLeft m:val="1"\/><m:hideRight m:val="1"\/><m:strikeBLTR m:val="1"\/>/);
+  assert.match(om('\\boxed{y}'), /<m:borderBox><m:e>/);
+  // Đường kẻ của array không có trong công thức Word: phải báo để giáo viên kiểm tra
+  const variants = buildVariants([{ type: 'short_answer', text: '$\\begin{array}{c|c} x & 1 \\\\ \\hline y & 2 \\end{array}$', correctAnswer: '1' }], { count: 2 });
+  const built = buildDocxFiles(variants, meta, { katex, images: new Map() });
+  assert.equal(built.simplifiedFormulas, 1);
+  assert.equal(built.failedFormulas, 0);
+});
+
+test('Word: bảng liền nhau được tách, bảng rỗng bị bỏ, ảnh cao được thu lại', async () => {
+  const { buildDocxFiles } = await load('docx-export.js');
+  const variants = buildVariants([
+    { type: 'multiple_choice', text: 'Cho bảng <table class="math-table"><tr><td>1</td></tr></table>', options: ['a', 'b', 'c', 'd'], correctAnswer: 'A' },
+    { type: 'short_answer', text: 'Rỗng <table class="math-table"></table> hết', correctAnswer: '1', imageUrl: 'tall' },
+  ], { count: 1 });
+  const { files } = buildDocxFiles(variants, meta, { katex, images: new Map([['tall', { base64: PNG_1PX, width: 900, height: 4000 }]]) });
+  const doc = files['word/document.xml'];
+  assert.doesNotMatch(doc, /<\/w:tbl><w:tbl>/);
+  assert.doesNotMatch(doc, /<\/w:tbl><\/w:tc>/);
+  assert.doesNotMatch(doc, /<\/w:tblGrid><\/w:tbl>/);
+  const [, cx, cy] = doc.match(/<wp:extent cx="(\d+)" cy="(\d+)"/);
+  assert.ok(Number(cy) <= 3600000 && Math.abs(Number(cy) / Number(cx) - 4000 / 900) < 0.01, cx + 'x' + cy);
+});
+
+test('Word: bảng trong phương án và ý đúng sai thành bảng Word, không lộ mã HTML', async () => {
+  const { buildDocxFiles } = await load('docx-export.js');
+  const t = '<table class="math-table"><tr><td>7</td></tr></table>';
+  const variants = buildVariants([
+    { type: 'multiple_choice', text: 'Chọn bảng', options: [t, 'b', 'c', 'd'], correctAnswer: 'A' },
+    { type: 'true_false', text: 'Xét', subItems: ['a', 'b', 'c', 'd'].map((key) => ({ key, text: key === 'a' ? 'bảng ' + t : 'ý', correct: true })) },
+  ], { count: 1 });
+  const doc = buildDocxFiles(variants, meta, { katex, images: new Map() }).files['word/document.xml'];
+  assert.doesNotMatch(doc.replace(/<[^>]+>/g, ''), /&lt;table|math-table/);
+  assert.equal((doc.match(/<w:tbl>/g) || []).length >= 3, true);
 });

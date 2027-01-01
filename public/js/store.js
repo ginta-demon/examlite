@@ -12,6 +12,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 let teacherClient = null;
 let studentClient = null;
+let studentToken = '';
 
 function makeClient(storageKey) {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -25,7 +26,11 @@ function teacher() {
 }
 
 function student() {
-  if (!studentClient) studentClient = makeClient('examlite-student-auth');
+  if (!studentClient) {
+    studentClient = makeClient('examlite-student-auth');
+    // Giữ sẵn token để gửi ghi nhận rời trang ngay lập tức (xem logTabSwitch)
+    studentClient.auth.onAuthStateChange((_event, session) => { studentToken = session?.access_token || ''; });
+  }
   return studentClient;
 }
 
@@ -38,6 +43,9 @@ export function isBackendConfigured() {
 // Mã lỗi do database ném ra (RAISE EXCEPTION) -> thông báo tiếng Việt
 const ERROR_MESSAGES = {
   invalid_code: 'Mã lớp không đúng. Hãy kiểm tra lại với giáo viên.',
+  password_required: 'Đề này cần mật khẩu vào thi.',
+  wrong_password: 'Sai mật khẩu vào thi. Hãy hỏi lại giáo viên.',
+  invalid_rules: 'Số lần rời trang hoặc mật khẩu vào thi không hợp lệ.',
   invalid_name: 'Vui lòng nhập họ và tên.',
   not_enrolled: 'Bạn chưa vào lớp của đề này.',
   not_open_yet: 'Đề chưa đến giờ mở.',
@@ -170,7 +178,7 @@ export async function deleteClass(classId) {
 
 export async function listRoster(classId) {
   return unwrap(await teacher().from('enrollments')
-    .select('id, student_name, student_info, joined_at')
+    .select('id, student_id, student_name, student_info, joined_at')
     .eq('class_id', classId)
     .order('joined_at', { ascending: true }));
 }
@@ -361,14 +369,39 @@ export async function listAssignments(examId) {
     .eq('exam_id', examId));
 }
 
-export async function assignExam({ examId, classId, opensAt, closesAt, maxAttempts }) {
+// Quy định thi và gia hạn riêng. Trả về null khi database chưa chạy migration kiểm soát thi:
+// giao diện giáo viên khi đó ẩn các mục này thay vì báo lỗi.
+export async function listAssignmentRules(examId) {
+  const res = await teacher().from('exam_assignments')
+    .select('id, max_tab_switches, exam_password, assignment_overrides(student_id, closes_at, extra_attempts)')
+    .eq('exam_id', examId);
+  if (res.error && /^(42703|PGRST200)$/.test(res.error.code)) return null;
+  return unwrap(res);
+}
+
+export async function assignExam({ examId, classId, opensAt, closesAt, maxAttempts, rules }) {
   return unwrap(await teacher().rpc('assign_exam', {
     p_exam_id: examId,
     p_class_id: classId,
     p_opens_at: opensAt || null,
     p_closes_at: closesAt || null,
     p_max_attempts: Number(maxAttempts) || 1,
+    ...(rules ? { p_rules: rules } : {}),
   }));
+}
+
+export async function saveOverride({ assignmentId, studentId, closesAt, extraAttempts }) {
+  unwrap(await teacher().from('assignment_overrides').upsert({
+    assignment_id: assignmentId,
+    student_id: studentId,
+    closes_at: closesAt || null,
+    extra_attempts: Number(extraAttempts) || 0,
+  }));
+}
+
+export async function deleteOverride(assignmentId, studentId) {
+  unwrap(await teacher().from('assignment_overrides').delete()
+    .eq('assignment_id', assignmentId).eq('student_id', studentId));
 }
 
 export async function listAttempts(examId) {
@@ -467,17 +500,43 @@ export async function listMyAssignments() {
   return unwrap(await student().rpc('my_assignments'));
 }
 
-export async function startAttempt(assignmentId) {
+export async function startAttempt(assignmentId, password) {
   await ensureStudent();
-  return unwrap(await student().rpc('start_attempt', { p_assignment_id: assignmentId, p_option_keys: true }));
+  return unwrap(await student().rpc('start_attempt', {
+    p_assignment_id: assignmentId,
+    p_option_keys: true,
+    ...(password ? { p_password: password } : {}),
+  }));
 }
 
-export async function saveProgress(attemptId, answers) {
-  return unwrap(await student().rpc('save_progress', { p_attempt_id: attemptId, p_answers: answers }));
+// rev: mốc thay đổi mới nhất, chỉ gửi khi database đã chạy migration kiểm soát thi
+export async function saveProgress(attemptId, answers, rev) {
+  return unwrap(await student().rpc('save_progress', {
+    p_attempt_id: attemptId,
+    p_answers: answers,
+    ...(rev ? { p_rev: rev } : {}),
+  }));
 }
 
-export async function logTabSwitch(attemptId) {
-  return unwrap(await student().rpc('log_tab_switch', { p_attempt_id: attemptId }));
+// answers chỉ gửi khi đề có giới hạn rời trang: server lưu rồi mới đếm, trong cùng một lệnh
+// Gọi fetch ngay, không qua supabase-js: thư viện đọc phiên đăng nhập bất đồng bộ nên khi tải lại
+// hoặc đóng trang thì request chưa kịp phát đi. keepalive giữ request sau khi trang đóng, nhưng
+// trình duyệt giới hạn thân request loại này ở 64KB nên bài quá dài thì gửi như thường.
+export async function logTabSwitch(attemptId, answers, rev) {
+  const args = { p_attempt_id: attemptId, ...(answers ? { p_answers: answers, p_rev: rev } : {}) };
+  const viaClient = async () => unwrap(await student().rpc('log_tab_switch', args));
+  if (!studentToken) return viaClient();
+  const body = JSON.stringify(args);
+  const res = await fetch(SUPABASE_URL + '/rest/v1/rpc/log_tab_switch', {
+    method: 'POST',
+    keepalive: body.length < 20000,
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + studentToken, 'Content-Type': 'application/json' },
+    body,
+  });
+  if (res.status === 401) return viaClient();
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.message || 'log_tab_switch ' + res.status);
+  return data;
 }
 
 export async function submitAttempt(attemptId) {

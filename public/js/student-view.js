@@ -23,6 +23,8 @@ const TAB_SWITCH_COOLDOWN_MS = 3000;
 
 // Lượt làm bài đang mở trong trình duyệt (chỉ một lượt tại một thời điểm)
 let run = null;
+// Đề học sinh vừa bấm nút để vào làm (khác với việc tải lại địa chỉ của đề)
+let startRequested = null;
 // Kết quả vừa nộp, để trang kết quả không phải tải lại
 const preloadedResults = new Map();
 
@@ -95,6 +97,19 @@ export async function renderStudentPortal(container) {
 
 /* ==================== TRANG CHỦ: DANH SÁCH ĐỀ & VÀO LỚP ==================== */
 
+// Quy định giáo viên đặt, báo trước khi học sinh bắt đầu (database cũ không trả các trường này)
+function rulesNote(a) {
+  const lines = [];
+  if (a.needs_password && !a.in_progress_attempt_id && a.can_start) lines.push('🔒 Cần mật khẩu vào thi');
+  const max = a.max_tab_switches ?? null;
+  if (max !== null && a.status !== 'closed') {
+    lines.push(max === 0
+      ? '⚠️ Cấm rời trang: chỉ rời một lần là bài tự nộp'
+      : '⚠️ Rời trang quá ' + max + ' lần là bài tự nộp');
+  }
+  return lines.map((text) => '<p class="exam-rule-note">' + text + '</p>').join('');
+}
+
 function renderAssignmentCard(a) {
   const statusText = { open: 'Đang mở', upcoming: 'Chưa mở', closed: 'Đã đóng' }[a.status] || a.status;
   const statusColor = { open: '#166534', upcoming: '#92400e', closed: '#475569' }[a.status] || '#475569';
@@ -129,6 +144,7 @@ function renderAssignmentCard(a) {
       (windowText ? '<p class="muted" style="margin:0.25rem 0 0;font-size:0.84rem;">' + escapeHtml(windowText) + '</p>' : '') +
       '<p class="muted" style="margin:0.25rem 0 0;font-size:0.84rem;">Đã làm: ' + a.attempts_used + '/' + a.max_attempts + ' lượt</p>' +
       score +
+      rulesNote(a) +
     '</div>' +
     '<div style="margin-top:0.75rem;">' + action + review + '</div>' +
   '</div>';
@@ -210,6 +226,7 @@ async function renderHome(container, inviteCode = '') {
   });
   container.querySelectorAll('[data-start]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      startRequested = btn.dataset.start;
       window.location.hash = 'student-exam=' + encodeURIComponent(btn.dataset.start);
     });
   });
@@ -242,6 +259,8 @@ async function renderHome(container, inviteCode = '') {
 /* ==================== LÀM BÀI ==================== */
 
 function stopRun() {
+  if (run) leaveScreen(run);
+  run?.wakeLock?.release().catch(() => {});
   if (run) {
     clearInterval(run.timerId);
     clearTimeout(run.saveTimer);
@@ -250,6 +269,7 @@ function stopRun() {
   if (run) {
     window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('hashchange', onHashChange);
   }
   run = null;
 }
@@ -262,14 +282,172 @@ function onBeforeUnload(event) {
 }
 
 function onVisibilityChange() {
-  if (!run || run.submitted || !document.hidden) return;
-  const now = Date.now();
-  if (now - run.lastSwitchLog < TAB_SWITCH_COOLDOWN_MS) return;
-  run.lastSwitchLog = now;
-  logTabSwitch(run.attemptId).catch(() => {});
+  if (!run || run.submitted) return;
+  if (document.hidden) {
+    if (!run.away) countLeave(run);
+  } else {
+    showLeaveWarning(run);
+    keepScreenOn(run);
+  }
 }
 
-async function startExam(container, assignmentId) {
+// Bấm logo hay sang trang quản trị: lượt làm vẫn mở nhưng học sinh đã rời màn làm bài
+function onHashChange() {
+  if (run && !run.submitted && !window.location.hash.startsWith('#student-exam=')) leaveScreen(run);
+}
+
+// Đề giới hạn rời trang: rời màn làm bài trong ứng dụng cũng tính, mỗi lần rời tính một lần
+function leaveScreen(current) {
+  if (current.away || current.done || current.maxTabSwitches === null) return;
+  current.away = true;
+  countLeave(current);
+}
+
+// Màn hình điện thoại tự tắt khi đang giải ra giấy cũng là rời trang, nên giữ màn hình sáng
+async function keepScreenOn(current) {
+  if (current.maxTabSwitches === null || document.hidden) return;
+  if (current.wakeLock && !current.wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (run !== current) {
+      lock.release().catch(() => {});
+      return;
+    }
+    current.wakeLock = lock;
+    current.screenHeld = true;
+  } catch {
+    current.screenHeld = false; // trình duyệt không hỗ trợ hoặc đang tiết kiệm pin
+  }
+  updateLeaveBanner(current);
+}
+
+/* ==================== RỜI TRANG ==================== */
+
+function countLeave(current) {
+  const now = Date.now();
+  if (now - current.lastSwitchLog < TAB_SWITCH_COOLDOWN_MS) return;
+  current.lastSwitchLog = now;
+  reportLeave(current);
+}
+
+// Mất mạng thì gửi khi có mạng lại. Lỗi khác không gửi lại để tránh đếm một lần thành hai.
+function reportLeave(current) {
+  if (current.done) return;
+  if (navigator.onLine === false) {
+    window.addEventListener('online', () => reportLeave(current), { once: true });
+    return;
+  }
+  // Chỉ gửi kèm các câu chưa được xác nhận đã lưu, để không đè đáp án mới hơn (mở trên hai máy)
+  let unsaved;
+  if (current.maxTabSwitches !== null) {
+    const changed = Object.entries(current.answers)
+      .filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(current.saved[id]));
+    if (changed.length) unsaved = Object.fromEntries(changed);
+  }
+  logTabSwitch(current.attemptId, unsaved, current.rev).then((res) => {
+    if (!res) return;
+    if (res.submitted) {
+      // Học sinh đang tự nộp thì luồng nộp bài tự lo
+      if (res.max_tab_switches !== null && !current.submitting) {
+        endedByServer(current, res.tab_switches > res.max_tab_switches
+          ? 'Bạn rời trang quá số lần cho phép nên bài đã được nộp.'
+          : 'Bài làm đã được nộp.');
+      }
+      return;
+    }
+    if (res.max_tab_switches === null) return;
+    current.maxTabSwitches = res.max_tab_switches;
+    current.tabSwitches = res.tab_switches;
+    current.pendingWarning = true;
+    updateLeaveBanner(current);
+    if (!document.hidden) showLeaveWarning(current);
+  }).catch(() => {});
+}
+
+function leaveBannerText(current) {
+  const max = current.maxTabSwitches;
+  return '⚠️ Chuyển tab, chuyển ứng dụng, khóa màn hình, tải lại hay thoát trang đều tính là rời trang. ' +
+    (max === 0
+      ? 'Đề này không cho rời trang: rời một lần là bài tự nộp.'
+      : 'Đã rời ' + current.tabSwitches + '/' + max + ' lần, quá ' + max + ' lần là bài tự nộp.') +
+    (current.screenHeld === false ? ' Máy này không giữ được màn hình sáng: hãy tắt tự khóa màn hình.' : '');
+}
+
+function updateLeaveBanner(current) {
+  const el = current.container?.querySelector('#leave-warning');
+  if (el) el.textContent = leaveBannerText(current);
+}
+
+function showLeaveWarning(current) {
+  if (!current.pendingWarning) return;
+  current.pendingWarning = false;
+  const left = current.maxTabSwitches - current.tabSwitches;
+  showToast('Bạn vừa rời trang làm bài (lần ' + current.tabSwitches + '/' + current.maxTabSwitches + '). ' +
+    (left > 0 ? 'Còn được rời ' + left + ' lần.' : 'Rời thêm một lần nữa là bài tự nộp.'), 'error');
+}
+
+// Server đã nộp bài (vượt số lần rời trang, hoặc nộp từ nơi khác)
+function endedByServer(current, message) {
+  if (current.done) return;
+  current.done = true;
+  current.submitted = true;
+  dropUnsent(current.attemptId);
+  showToast(message, 'info');
+  if (run === current) {
+    stopRun();
+    window.location.hash = 'exam-result=' + encodeURIComponent(current.attemptId);
+  } else if (window.location.hash === '#student') {
+    // Học sinh đã thoát ra: vẽ lại danh sách để không còn nút "Tiếp tục làm bài"
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+}
+
+function renderPasswordForm(container, assignmentId, wrong) {
+  container.innerHTML = '<form id="exam-password-form" class="card stack" style="max-width:420px;margin-inline:auto;">' +
+    '<h2 style="margin:0;">🔒 Đề này cần mật khẩu</h2>' +
+    '<p class="muted" style="margin:0;">Giáo viên sẽ cho mật khẩu khi đến giờ thi.</p>' +
+    '<div class="field"><label for="exam-password">Mật khẩu vào thi</label>' +
+      '<input type="text" id="exam-password" maxlength="40" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+    (wrong ? '<p role="alert" style="margin:0;color:#dc2626;">' + escapeHtml(friendlyError('wrong_password')) + '</p>' : '') +
+    '<button type="submit" class="btn btn-primary">Vào thi</button>' +
+    '<a href="#student">← Quay lại</a></form>';
+  const input = container.querySelector('#exam-password');
+  input.focus();
+  container.querySelector('#exam-password-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const password = input.value.trim();
+    if (password) startExam(container, assignmentId, password);
+  });
+}
+
+// Lượt mới chỉ mở khi học sinh bấm nút: tải lại địa chỉ đề sau khi bài đã nộp
+// (hết giờ, rời trang quá số lần) không được tự ăn mất một lượt
+async function finishedBefore(assignmentId) {
+  try {
+    const item = (await listMyAssignments()).find((x) => x.assignment_id === assignmentId);
+    return item && !item.in_progress_attempt_id && item.can_start && item.attempts_used > 0 ? item : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderNewAttemptConfirm(container, item) {
+  container.innerHTML = '<div class="card stack" style="max-width:480px;margin-inline:auto;">' +
+    '<h2 style="margin:0;">' + escapeHtml(item.title) + '</h2>' +
+    '<p style="margin:0;">Lượt làm trước đã kết thúc. Bạn còn ' + (item.max_attempts - item.attempts_used) + ' lượt.</p>' +
+    rulesNote(item) +
+    '<button type="button" class="btn btn-primary" id="btn-new-attempt">Làm lượt mới</button>' +
+    (item.last_attempt_id
+      ? '<a class="btn btn-outline" href="#exam-result=' + encodeURIComponent(item.last_attempt_id) + '">Xem kết quả gần nhất</a>'
+      : '') +
+    '<a href="#student">← Quay lại</a></div>';
+  container.querySelector('#btn-new-attempt').addEventListener('click', () => {
+    startRequested = item.assignment_id;
+    startExam(container, item.assignment_id);
+  });
+}
+
+async function startExam(container, assignmentId, password) {
   if (run && run.assignmentId === assignmentId && !run.submitted) {
     renderTaking(container);
     return;
@@ -277,10 +455,25 @@ async function startExam(container, assignmentId) {
   stopRun();
   container.innerHTML = loadingCard('Đang mở đề thi...');
 
+  const requested = password !== undefined || startRequested === assignmentId;
+  startRequested = null;
+  if (!requested) {
+    const item = await finishedBefore(assignmentId);
+    if (item) {
+      renderNewAttemptConfirm(container, item);
+      return;
+    }
+  }
+
   let data;
   try {
-    data = await startAttempt(assignmentId);
+    data = await startAttempt(assignmentId, password);
   } catch (err) {
+    const message = String(err?.message || '');
+    if (/password_required|wrong_password/.test(message)) {
+      renderPasswordForm(container, assignmentId, message.includes('wrong_password'));
+      return;
+    }
     container.innerHTML = errorCard(friendlyError(err));
     return;
   }
@@ -305,11 +498,24 @@ async function startExam(container, assignmentId) {
     timerId: null,
     saveTimer: null,
     lastSwitchLog: 0,
+    maxTabSwitches: data.max_tab_switches ?? null,
+    // Database đã chạy migration kiểm soát thi mới trả trường này (kể cả khi là null)
+    hasExamControls: data.max_tab_switches !== undefined,
+    saved: { ...saved }, // đáp án server đã xác nhận
+    // Đếm tiếp từ mốc server đang giữ: máy này có đồng hồ chậm hơn máy trước vẫn gửi được câu mới
+    rev: unsent ? Math.max(Date.now(), Number(data.answers_rev || 0) + 1) : Number(data.answers_rev || 0),
+    away: false,
+    wakeLock: null,
+    screenHeld: undefined,
+    tabSwitches: data.tab_switches || 0,
+    pendingWarning: false,
+    done: false,
     container: null,
     studentName: loadProfile().name || '',
   };
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('hashchange', onHashChange);
   renderTaking(container);
   if (run.dirty) scheduleSave();
 }
@@ -323,6 +529,8 @@ function relabelTaking(questions) {
 
 function renderTaking(container) {
   run.container = container;
+  run.away = false;
+  keepScreenOn(run);
   const total = run.questions.length;
 
   container.innerHTML = '<div class="stack exam-taking-root">' +
@@ -337,6 +545,9 @@ function renderTaking(container) {
         '<button type="button" class="btn btn-primary" id="btn-submit-exam">Nộp bài</button>' +
       '</div>' +
     '</div>' +
+    (run.maxTabSwitches !== null
+      ? '<div id="leave-warning" class="card leave-warning" role="status">' + escapeHtml(leaveBannerText(run)) + '</div>'
+      : '') +
     '<div class="exam-taking-layout">' +
       '<div class="stack" id="student-questions-list">' + run.questions.map(renderQuestionCard).join('') + '</div>' +
       '<aside class="exam-progress-sidebar"><div class="card exam-progress-card">' +
@@ -410,7 +621,8 @@ function renderTaking(container) {
   container.querySelector('#btn-submit-exam').addEventListener('click', () => submitNow(false));
   container.querySelector('#btn-submit-exam-bottom').addEventListener('click', () => submitNow(false));
   container.querySelector('#btn-exit-exam').addEventListener('click', async () => {
-    if (!confirm('Bài làm đã được lưu tự động. Bạn có thể quay lại làm tiếp trước khi hết giờ. Thoát bây giờ?')) return;
+    const counted = run.maxTabSwitches === null ? '' : 'Đề này giới hạn số lần rời trang nên thoát ra cũng tính một lần. ';
+    if (!confirm('Bài làm đã được lưu tự động. Bạn có thể quay lại làm tiếp trước khi hết giờ. ' + counted + 'Thoát bây giờ?')) return;
     await flushSave();
     window.location.hash = 'student';
   });
@@ -425,6 +637,7 @@ function renderTaking(container) {
 function setAnswer(questionId, value) {
   if (!run || run.submitted) return;
   run.answers[questionId] = value;
+  run.rev = Math.max(run.rev + 1, Date.now());
   run.dirty = true;
   keepUnsent(run.attemptId, run.answers);
   scheduleSave();
@@ -456,9 +669,11 @@ async function flushSave() {
   run.saving = true;
   const snapshot = JSON.parse(JSON.stringify(run.answers));
   const attemptId = run.attemptId;
-  run.savingPromise = saveProgress(attemptId, snapshot)
-    .then(() => {
+  run.savingPromise = saveProgress(attemptId, snapshot, run.hasExamControls ? run.rev : undefined)
+    .then((res) => {
       if (run && run.attemptId === attemptId) {
+        run.saved = snapshot;
+        applyDeadline(run, res);
         // Chỉ xóa khi bản tạm đúng là bản vừa gửi: học sinh (hoặc tab khác) có thể đã chọn thêm
         if (JSON.stringify(readUnsent(attemptId)) === JSON.stringify(snapshot)) dropUnsent(attemptId);
         setSaveStatus('Đã lưu lúc ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
@@ -466,6 +681,10 @@ async function flushSave() {
     })
     .catch((err) => {
       const msg = String(err?.message || '');
+      if (/already_submitted/.test(msg) && run && run.attemptId === attemptId && !run.submitting) {
+        endedByServer(run, friendlyError(err));
+        return;
+      }
       if (/deadline_passed|already_submitted/.test(msg)) {
         dropUnsent(attemptId);
         setSaveStatus(friendlyError(err), true);
@@ -506,6 +725,38 @@ function updateProgressUi() {
   });
 }
 
+// Giáo viên gia hạn giữa giờ: server trả hạn mới khi lưu bài
+function applyDeadline(current, res) {
+  const next = Date.parse(res?.deadline);
+  if (!(next > current.deadlineMs + 1000)) return;
+  current.deadlineMs = next;
+  const el = current.container?.querySelector('#student-timer');
+  if (el) {
+    el.style.color = '#1d4ed8';
+    el.style.background = '#eff6ff';
+  }
+  showToast('Giáo viên đã gia hạn giờ làm bài cho bạn.', 'success');
+  tick();
+}
+
+// Hết giờ trên máy: hỏi lại server (không ghi đáp án) rồi mới nộp
+async function onTimeUp(current) {
+  current.checkingDeadline = true;
+  try {
+    const res = await Promise.race([
+      saveProgress(current.attemptId, null),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+    if (run === current) applyDeadline(current, res);
+  } catch {
+    // Database cũ, mất mạng hoặc bài đã nộp: cứ nộp như bình thường
+  }
+  current.checkingDeadline = false;
+  if (run !== current || Date.now() < current.deadlineMs) return;
+  showToast('Đã hết thời gian làm bài. Hệ thống tự động nộp bài.', 'info');
+  submitNow(true);
+}
+
 function tick() {
   if (!run || run.submitted || !run.container) return;
   const remain = Math.max(0, Math.floor((run.deadlineMs - Date.now()) / 1000));
@@ -517,10 +768,7 @@ function tick() {
       el.style.background = '#fef2f2';
     }
   }
-  if (remain <= 0 && !run.submitting) {
-    showToast('Đã hết thời gian làm bài. Hệ thống tự động nộp bài.', 'info');
-    submitNow(true);
-  }
+  if (remain <= 0 && !run.submitting && !run.checkingDeadline) onTimeUp(run);
 }
 
 async function submitNow(auto) {
@@ -547,6 +795,7 @@ async function submitNow(auto) {
   try {
     const result = await submitAttempt(current.attemptId);
     current.submitted = true;
+    current.done = true;
     dropUnsent(current.attemptId);
     preloadedResults.set(current.attemptId, result);
     clearInterval(current.timerId);
@@ -560,6 +809,7 @@ async function submitNow(auto) {
     container?.querySelectorAll('#btn-submit-exam, #btn-submit-exam-bottom').forEach((b) => { b.disabled = false; });
     if (/already_submitted/.test(String(err?.message || ''))) {
       current.submitted = true;
+      current.done = true;
       const attemptId = current.attemptId;
       stopRun();
       window.location.hash = 'exam-result=' + encodeURIComponent(attemptId);

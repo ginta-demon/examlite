@@ -1,16 +1,9 @@
 // Xem trước và in đề (hoặc lưu PDF bằng hộp thoại in của trình duyệt). Công thức hiển thị bằng KaTeX.
-import { buildVariants, MAX_VARIANTS } from './print-variants.js';
+import { buildVariants, MAX_VARIANTS, PART_TITLES, ROMAN } from './print-variants.js';
 import { describeBlocks } from './question-refs.js';
+import { buildDocxFiles } from './docx-export.js';
 import { sanitizeImageUrl } from './parser.js';
-import { escapeHtml, formatRichQuestionHtml, renderMath, enableDialogBackdropClose } from './ui-helpers.js';
-
-const PART_TITLES = {
-  multiple_choice: 'Trắc nghiệm nhiều phương án lựa chọn',
-  true_false: 'Trắc nghiệm đúng sai',
-  short_answer: 'Trả lời ngắn',
-  essay: 'Tự luận',
-};
-const ROMAN = ['I', 'II', 'III', 'IV'];
+import { escapeHtml, formatRichQuestionHtml, renderMath, enableDialogBackdropClose, showToast } from './ui-helpers.js';
 
 function questionHtml(q, number) {
   const img = sanitizeImageUrl(q.imageUrl);
@@ -65,6 +58,77 @@ export function renderPrintHtml(variants, meta, includeKey) {
     (includeKey ? answerKeyHtml(variants, meta.title) : '');
 }
 
+const MAX_IMAGE_PIXELS = 1600; // đủ nét khi in rộng 12 cm mà file không quá nặng
+
+// Word cũ không đọc được WebP, nên mọi ảnh đều đổi sang PNG
+function loadPng(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, MAX_IMAGE_PIXELS / img.naturalWidth);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const g = canvas.getContext('2d');
+        g.fillStyle = '#ffffff';
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({ base64: canvas.toDataURL('image/png').split(',')[1], width: canvas.width, height: canvas.height });
+      } catch {
+        resolve(null); // ảnh từ trang khác không cho phép đọc
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+// Ảnh của câu hỏi và ảnh nằm trong bảng số liệu
+async function loadImages(variants) {
+  const sources = new Set();
+  const inTables = (text) => {
+    for (const m of String(text ?? '').matchAll(/<img\b[^<>]*?\ssrc\s*=\s*(["'])([^"']+)\1/gi)) sources.add(m[2]);
+  };
+  for (const q of variants[0].questions) {
+    if (q.imageUrl) sources.add(q.imageUrl);
+    [q.text, ...(q.options || []), ...(q.subItems || []).map((s) => s.text)].forEach(inTables);
+  }
+  const loaded = await Promise.all([...sources].map(async (src) => {
+    const safe = sanitizeImageUrl(src);
+    return [src, safe ? await loadPng(safe) : null];
+  }));
+  return new Map(loaded.filter(([, data]) => data));
+}
+
+async function downloadDocx(variants, meta, includeKey) {
+  const images = await loadImages(variants);
+  const { files, failedFormulas, simplifiedFormulas, missingImages } = buildDocxFiles(variants, meta, { includeKey, katex: window.katex, images });
+  const zip = new window.JSZip();
+  for (const [path, content] of Object.entries(files)) {
+    if (typeof content === 'string') zip.file(path, content);
+    else zip.file(path, content.base64, { base64: true });
+  }
+  const blob = await zip.generateAsync({
+    type: 'blob', compression: 'DEFLATE',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = (String(meta.title || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'De thi') + '.docx';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+
+  const notes = [];
+  if (failedFormulas) notes.push(failedFormulas + ' công thức giữ nguyên dạng LaTeX');
+  if (simplifiedFormulas) notes.push(simplifiedFormulas + ' công thức mất đường kẻ (bảng xét dấu...)');
+  if (missingImages) notes.push(missingImages + ' hình không nhúng được');
+  showToast(notes.length ? 'Đã tải file Word. Hãy kiểm tra: ' + notes.join(', ') + '.' : 'Đã tải file Word.', notes.length ? 'info' : 'success');
+}
+
 function showPreview(html) {
   document.getElementById('print-root')?.remove();
   const root = document.createElement('div');
@@ -105,9 +169,12 @@ export function openPrintDialog(exam, { maxVariants = MAX_VARIANTS, onUpgrade } 
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-shuffle-o" checked> Đảo đáp án A–D</label>
       <label class="row" style="gap:0.4rem;"><input type="checkbox" id="print-key" checked> Kèm bảng đáp án (trang cuối)</label>
       <p class="muted" style="margin:0; font-size:0.85rem;">Tắt đảo đáp án nếu có phương án nhắc đến nhau ("Cả A và B"). Sửa đề (thêm, bớt câu) sẽ làm các mã đề đổi theo, nên hãy in đề và đáp án cùng một lần.</p>
-      <div class="row-between">
+      <div class="row-between" style="flex-wrap:wrap; gap:0.5rem;">
         <button type="button" class="btn btn-outline" id="print-cancel">Hủy</button>
-        <button type="submit" class="btn btn-primary">Xem trước</button>
+        <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline" id="print-word">⬇️ Tải Word</button>
+          <button type="submit" class="btn btn-primary">Xem trước</button>
+        </div>
       </div>
     </form>`;
   document.body.appendChild(dialog);
@@ -118,8 +185,8 @@ export function openPrintDialog(exam, { maxVariants = MAX_VARIANTS, onUpgrade } 
     dialog.close();
     onUpgrade?.();
   });
-  dialog.querySelector('#print-form').addEventListener('submit', (e) => {
-    e.preventDefault();
+  // Bản in và file Word dùng chung tùy chọn nên ra cùng mã đề, cùng thứ tự câu
+  const makeVariants = () => {
     // Seed theo mã đề thi: in lại đề chưa sửa với cùng tùy chọn sẽ ra đúng các mã đề cũ.
     const seed = [...String(exam.id || exam.title)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 100000;
     const variants = buildVariants(exam.questions || [], {
@@ -128,8 +195,30 @@ export function openPrintDialog(exam, { maxVariants = MAX_VARIANTS, onUpgrade } 
       shuffleOptions: dialog.querySelector('#print-shuffle-o').checked,
       seed: seed + 1,
     });
-    const html = renderPrintHtml(variants, { title: exam.title, durationMinutes: exam.durationMinutes || 60 },
-      dialog.querySelector('#print-key').checked);
+    return {
+      variants,
+      meta: { title: exam.title, durationMinutes: exam.durationMinutes || 60 },
+      includeKey: dialog.querySelector('#print-key').checked,
+    };
+  };
+  dialog.querySelector('#print-word').addEventListener('click', async (e) => {
+    if (!dialog.querySelector('#print-form').reportValidity()) return;
+    const button = e.currentTarget;
+    button.disabled = true;
+    const { variants, meta, includeKey } = makeVariants();
+    try {
+      await downloadDocx(variants, meta, includeKey);
+      dialog.close();
+    } catch (err) {
+      console.error(err);
+      button.disabled = false;
+      showToast('Không tạo được file Word. Hãy thử lại hoặc dùng "Xem trước" để in.', 'error');
+    }
+  });
+  dialog.querySelector('#print-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { variants, meta, includeKey } = makeVariants();
+    const html = renderPrintHtml(variants, meta, includeKey);
     dialog.close();
     showPreview(html);
   });
