@@ -116,6 +116,16 @@ begin
   );
 end $$;
 
+-- Dung lượng ảnh giáo viên đang dùng, để biết trước khi đầy
+create or replace function public.my_photo_usage() returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'bytes', coalesce(sum((o.metadata ->> 'size')::bigint), 0),
+    'limit', 300 * 1024 * 1024)
+  from storage.objects o
+  where o.bucket_id = 'answer-photos' and o.name like auth.uid()::text || '/%';
+$$;
+
 -- Ảnh không còn thuộc bài nộp nào (đề, lớp hoặc lần giao đề đã bị xoá)
 create or replace function public.orphan_answer_photos() returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -237,6 +247,7 @@ revoke execute on function public._own_answer_photo(text, boolean) from public, 
 revoke execute on function public.photo_context(uuid) from public, anon, authenticated;
 revoke execute on function public.exam_answer_photos(uuid) from public, anon, authenticated;
 revoke execute on function public.orphan_answer_photos() from public, anon, authenticated;
+revoke execute on function public.my_photo_usage() from public, anon, authenticated;
 revoke execute on function public.grade_attempt(uuid, jsonb, jsonb) from public, anon, authenticated;
 -- Hai hàm đầu được gọi trong chính sách của storage nên người đăng nhập phải có quyền chạy
 grant execute on function public._can_add_answer_photo(text) to authenticated;
@@ -244,4 +255,5 @@ grant execute on function public._own_answer_photo(text, boolean) to authenticat
 grant execute on function public.photo_context(uuid) to authenticated;
 grant execute on function public.exam_answer_photos(uuid) to authenticated;
 grant execute on function public.orphan_answer_photos() to authenticated;
+grant execute on function public.my_photo_usage() to authenticated;
 grant execute on function public.grade_attempt(uuid, jsonb, jsonb) to authenticated;

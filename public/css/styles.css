@@ -1264,4 +1264,5 @@ body.printing > :not(#print-root):not(#toast-container) { display: none !importa
 .comment-chip button { border: 0; background: none; cursor: pointer; padding: 0.35rem 0.6rem; font-size: 0.85rem; text-align: left; }
 .comment-chip button[data-drop] { border-left: 1px solid #e2e8f0; color: #64748b; }
 .comment-save { font-size: 0.85rem; }
+.photo-warning { padding: 0.5rem 0.7rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 0.88rem; }
 .teacher-comment { white-space: pre-line; padding: 0.6rem 0.8rem; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; font-size: 0.92rem; }

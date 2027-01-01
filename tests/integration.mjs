@@ -916,6 +916,11 @@ async function main() {
     await expectError('ảnh: học sinh không liệt kê được', p1.client.rpc('exam_answer_photos', { p_exam_id: exam }), 'not_found');
     check('ảnh: ảnh còn bài nộp thì không tính là mồ côi', must(await teacher.rpc('orphan_answer_photos'), 'orphan').length === 0);
 
+    const usage = must(await teacher.rpc('my_photo_usage'), 'my_photo_usage');
+    check('ảnh: giáo viên xem được dung lượng đã dùng', usage.bytes === 2 * JPEG.length && usage.limit === 300 * 1024 * 1024, JSON.stringify(usage));
+    check('ảnh: giáo viên khác không thấy dung lượng của nhau', must(await tq.client.rpc('my_photo_usage'), 'usage khác').bytes === 0);
+    await expectError('ảnh: khách không xem được dung lượng', mk().rpc('my_photo_usage'), 'permission denied');
+
     must(await p1.client.rpc('submit_attempt', { p_attempt_id: run1.attempt_id }), 'submit p1');
     await rejected('ảnh: đã nộp thì không tải thêm', put(p1, path(3)));
     await bucket(p1).remove([path(1)]);

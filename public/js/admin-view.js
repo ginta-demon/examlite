@@ -23,6 +23,7 @@ import {
   getAttemptDetail,
   gradeAttempt,
   listExamAnswerPhotos,
+  getPhotoUsage,
   removeAnswerPhotos,
   getExamStats,
   getItemAnalysis,
@@ -537,6 +538,8 @@ async function renderAdminDashboard(container, admin) {
 
   container.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (container.querySelector('[data-detail-of][data-dirty="1"]')
+        && !confirm('Bạn chưa lưu điểm và nhận xét của bài đang chấm. Chuyển trang và bỏ thay đổi?')) return;
       adminState.activeTab = btn.dataset.tab;
       if (adminState.activeTab === 'editor' && !adminState.editingExam) {
         adminState.editingExam = createEmptyExamDraft();
@@ -852,6 +855,16 @@ async function openAssignDialog(exam) {
   enableDialogBackdropClose(dialog);
   dialog.addEventListener('close', () => dialog.remove());
   dialog.querySelector('#assign-cancel').addEventListener('click', () => dialog.close());
+  // Kho ảnh sắp đầy thì nhắc trước khi giao đề: đầy giữa giờ thi là học sinh không tải được ảnh
+  if (exam.questions?.some((q) => q.type === 'essay')) {
+    getPhotoUsage().then((usage) => {
+      if (!usage || usage.bytes < usage.limit * 0.8 || !dialog.isConnected) return;
+      const note = document.createElement('p');
+      note.className = 'photo-warning';
+      note.textContent = 'Kho ảnh bài làm đã dùng ' + usageText(usage) + '. Khi đầy, học sinh không tải được ảnh: hãy xóa ảnh của đề cũ ở tab Bài nộp.';
+      dialog.querySelector('#assign-form')?.prepend(note);
+    }, () => {});
+  }
   if (rules && existing.length) {
     mountOverrides(dialog.querySelector('#assign-extend'), exam.id, existing.map((x) => ({
       id: x.id, classId: x.class_id, className: x.classes?.name || 'Lớp', closesAt: x.closes_at,
@@ -2090,7 +2103,8 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         </div>
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-export-xlsx">📊 Xuất Excel (.xlsx)</button>
-          <button type="button" class="btn btn-outline" id="btn-drop-photos" hidden></button>
+<button type="button" class="btn btn-outline" id="btn-drop-photos" hidden></button>
+          <span class="muted" id="photo-usage" hidden></span>
           <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
           <button type="button" class="btn btn-outline" id="btn-jump-stats" hidden>📈 Xem thống kê</button>
         </div>
@@ -2264,6 +2278,13 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
   // Database chưa có chức năng ảnh (hoặc lỗi mạng) thì nút cứ ẩn.
   const dropBtn = tabContainer.querySelector('#btn-drop-photos');
   let examPhotos = [];
+  const showUsage = () => getPhotoUsage().then((usage) => {
+    const el = tabContainer.querySelector('#photo-usage');
+    if (!el || !usage) return;
+    el.textContent = 'Kho ảnh bài làm: đã dùng ' + usageText(usage);
+    el.hidden = !usage.bytes;
+  }, () => {});
+  showUsage();
   listExamAnswerPhotos(examId).then((photos) => {
     examPhotos = photos || [];
     if (!examPhotos.length) return;
@@ -2281,6 +2302,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
     try {
       await removeAnswerPhotos(examPhotos.map((p) => p.name));
       dropBtn.hidden = true;
+      showUsage();
       showToast('Đã xóa ảnh bài làm của đề này.', 'success');
     } catch (err) {
       showToast(friendlyError(err), 'error');
@@ -2351,6 +2373,8 @@ function renderScoreSummary(box, attempts, className = '') {
     </div>`;
   box.querySelector('#score-class')?.addEventListener('change', (e) => renderScoreSummary(box, attempts, e.target.value));
 }
+
+const usageText = (usage) => formatBytes(usage.bytes) + ' / ' + Math.round(usage.limit / (1024 * 1024)) + ' MB';
 
 async function toggleAttemptDetail(listEl, attemptId, onGraded) {
   const box = listEl.querySelector('[data-detail-of="' + attemptId + '"]');

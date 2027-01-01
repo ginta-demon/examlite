@@ -694,3 +694,12 @@ test('Mở máy ảnh: không tính là rời trang trong 3 phút mỗi lần v�
   // Đồng hồ máy bị chỉnh lùi không trả lại thời gian miễn trừ
   assert.deepEqual(settlePick(-5 * min, 2 * min), { counted: false, usedMs: 2 * min });
 });
+
+test('Mở máy ảnh: gần hết hay hết thời gian miễn thì cảnh báo trước khi mở', async () => {
+  const { pickWarning, PICK_TOTAL_MS } = await load('leave-exempt.js');
+  assert.equal(pickWarning(0), '');
+  assert.equal(pickWarning(PICK_TOTAL_MS - 3 * 60_000), '');
+  assert.match(pickWarning(PICK_TOTAL_MS - 2 * 60_000), /còn 2 phút/i);
+  assert.match(pickWarning(PICK_TOTAL_MS - 30_000), /còn chưa đầy 1 phút/i);
+  assert.match(pickWarning(PICK_TOTAL_MS), /tính là một lần rời trang/);
+});

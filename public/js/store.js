@@ -452,9 +452,24 @@ export async function loadAnswerPhotos(folder, { asTeacher = false } = {}) {
 const listSlots = async (folder) => unwrap(await student().storage.from(PHOTO_BUCKET).list(folder, { limit: 20 }));
 const holds = (files, name, size) => files.some((f) => f.name === name && f.metadata?.size === size);
 
+// Gọi thẳng API storage thay vì qua supabase-js: cần hủy được yêu cầu đang gửi (signal), nếu không
+// một lần tải quá chậm vẫn lên tới máy chủ sau khi học sinh đã thử lại hoặc đã xóa ảnh
+async function postPhoto(path, blob, signal) {
+  const { data } = await student().auth.getSession();
+  const res = await fetch(SUPABASE_URL + '/storage/v1/object/' + PHOTO_BUCKET + '/' + path, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + (data.session?.access_token || ''), 'Content-Type': 'image/jpeg' },
+    body: blob,
+    signal,
+  });
+  if (res.ok) return;
+  const body = await res.json().catch(() => null);
+  throw new Error(body?.message || 'upload ' + res.status);
+}
+
 // Tải một ảnh vào chỗ còn trống, trả về tên đã dùng.
 // tried là chỗ của lần thử trước (lỗi mạng): ảnh có thể đã tới máy chủ dù không nhận được kết quả.
-export async function uploadAnswerPhoto(folder, blob, { tried, onSlot } = {}) {
+export async function uploadAnswerPhoto(folder, blob, { tried, onSlot, signal } = {}) {
   let previous = tried;
   for (let attempt = 0; attempt < 3; attempt++) {
     const files = await listSlots(folder);
@@ -462,11 +477,17 @@ export async function uploadAnswerPhoto(folder, blob, { tried, onSlot } = {}) {
     const used = new Set(files.map((f) => f.name));
     const name = previous && !used.has(previous) ? previous : PHOTO_SLOTS.find((slot) => !used.has(slot));
     if (!name) break;
+    signal?.throwIfAborted?.();
     onSlot?.(name);
-    const { error } = await student().storage.from(PHOTO_BUCKET).upload(folder + '/' + name, blob, { contentType: 'image/jpeg' });
-    if (!error) return name;
-    if (!/already exists|duplicate/i.test(error.message)) throw error;
-    previous = ''; // chỗ này vừa bị ảnh khác chiếm
+    try {
+      await postPhoto(folder + '/' + name, blob, signal);
+      return name;
+    } catch (err) {
+      if (!/already exists|duplicate/i.test(err.message)) throw err;
+    }
+    // Chỗ đã có ảnh: là chính ảnh này (yêu cầu trước tới trễ) hoặc ảnh khác
+    if (holds(await listSlots(folder), name, blob.size)) return name;
+    previous = '';
   }
   throw new Error('photo_limit');
 }
@@ -484,6 +505,14 @@ export async function removeAnswerPhoto(path) {
 // null nghĩa là database chưa chạy migration ảnh bài giải
 export async function getPhotoContext(attemptId) {
   const { data, error } = await student().rpc('photo_context', { p_attempt_id: attemptId });
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw error;
+  return data;
+}
+
+// null nghĩa là database chưa có chức năng ảnh
+export async function getPhotoUsage() {
+  const { data, error } = await teacher().rpc('my_photo_usage');
   if (error?.code === 'PGRST202') return null;
   if (error) throw error;
   return data;

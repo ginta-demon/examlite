@@ -6,15 +6,13 @@ import { showToast } from './ui-helpers.js';
 const MAX_SIDE = 1600;
 // Mạng đổi giữa Wi-Fi và 4G có thể làm yêu cầu tải lên treo mãi; quá hạn thì cho thử lại
 const UPLOAD_TIMEOUT_MS = 45000;
-// Số lần popstate do chính khung ảnh gây ra khi đóng, cần bỏ qua
+// Một listener popstate cho cả module: đếm được lần popstate do chính khung ảnh gây ra khi đóng
 let ownPops = 0;
-
-function withTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('upload_timeout')), ms);
-    promise.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
+let closeOnBack = null; // khung ảnh đang mở
+window.addEventListener('popstate', () => {
+  if (ownPops > 0) ownPops -= 1;
+  else closeOnBack?.();
+});
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -107,7 +105,7 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
   const close = () => {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', close);
-    window.removeEventListener('popstate', onPop);
+    if (closeOnBack === onBack) closeOnBack = null;
     overlay.remove();
   };
   const onKey = (event) => { if (event.key === 'Escape') finish(); };
@@ -121,11 +119,7 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
     onDone?.(list);
   };
   // Nút Back của điện thoại đóng ảnh (giữ dấu đã vẽ) chứ không rời trang làm bài
-  const onPop = () => {
-    if (ownPops > 0) {
-      ownPops -= 1;
-      return;
-    }
+  const onBack = () => {
     close();
     onDone?.(list);
   };
@@ -152,13 +146,17 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
     return [((event.clientX - box.left) / box.width) * 1000, ((event.clientY - box.top) / box.height) * 1000];
   };
   let strokePointer = null; // lòng bàn tay chạm thêm không được cắt ngang nét đang vẽ
+  let strokeByTouch = false;
   canvas.addEventListener('pointerdown', (event) => {
-    if (tool === 'view' || !event.isPrimary || stroke) return;
+    // Bút cảm ứng được ưu tiên: lòng bàn tay chạm trước không giành mất nét
+    const penTakesOver = stroke && strokeByTouch && event.pointerType === 'pen';
+    if (tool === 'view' || !event.isPrimary || (stroke && !penTakesOver)) return;
     event.preventDefault();
     const [x, y] = point(event);
     if (tool === 'pen') {
       canvas.setPointerCapture(event.pointerId);
       strokePointer = event.pointerId;
+      strokeByTouch = event.pointerType === 'touch';
       stroke = { t: 'pen', p: [[x, y]] };
     } else {
       list = cleanMarks([...list, { t: tool, x, y }]);
@@ -186,14 +184,15 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
   setTool(tool);
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', close);
-  window.addEventListener('popstate', onPop);
+  closeOnBack = onBack;
   history.pushState({ examlitePhoto: true }, '');
   document.body.append(overlay);
 }
 
 // Khung ảnh của một câu tự luận trên màn làm bài.
 // onPick/onPickEnd báo cho trang làm bài biết học sinh đang mở máy ảnh (không tính là rời trang).
-export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
+// limitNote: lời nhắc giới hạn mở máy ảnh (rỗng nếu còn thoải mái), phải bấm lần nữa mới mở.
+export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd, limitNote }) {
   const element = el('div', 'photo-box');
   const thumbs = el('div', 'photo-list');
   const input = el('input');
@@ -201,13 +200,30 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
   input.accept = 'image/*';
   input.multiple = true;
   input.hidden = true;
-  const add = button('btn btn-outline photo-add', '📷 Chụp hoặc chọn ảnh bài giải', () => {
+  const ADD_LABEL = '📷 Chụp hoặc chọn ảnh bài giải';
+  let warned = false;
+  const warning = el('div', 'photo-warning');
+  warning.setAttribute('role', 'alert');
+  warning.hidden = true;
+  // Không dùng confirm(): trả lời chậm thì trình duyệt không cho mở hộp chọn ảnh nữa
+  const add = button('btn btn-outline photo-add', ADD_LABEL, () => {
+    const note = limitNote?.() || '';
+    if (note && !warned) {
+      warned = true;
+      warning.textContent = note;
+      warning.hidden = false;
+      add.textContent = 'Vẫn mở máy ảnh';
+      return;
+    }
+    warned = false;
+    warning.hidden = true;
+    add.textContent = ADD_LABEL;
     onPick?.();
     input.click();
   });
   const status = el('div', 'muted photo-status');
   status.setAttribute('role', 'status');
-  element.append(add, input, thumbs, status);
+  element.append(warning, add, input, thumbs, status);
 
   let photos = []; // { name, url, status: 'done' | 'uploading' | 'failed', blob }; name là chỗ trên máy chủ
   let queue = Promise.resolve(); // tải lần lượt để không vượt số ảnh cho phép
@@ -233,20 +249,30 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
     photo.status = 'uploading';
     render();
     queue = queue.then(async () => {
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), UPLOAD_TIMEOUT_MS);
       try {
-        photo.name = await withTimeout(uploadAnswerPhoto(folder, photo.blob, {
+        photo.name = await uploadAnswerPhoto(folder, photo.blob, {
           tried: photo.name,
           onSlot: (slot) => { photo.name = slot; },
-        }), UPLOAD_TIMEOUT_MS);
+          signal: abort.signal,
+        });
         photo.status = 'done';
       } catch (err) {
         photo.status = 'failed';
         const message = String(err?.message);
-        showToast(/row-level security/i.test(message)
-          ? 'Không tải được ảnh: đã hết giờ, đã nộp bài hoặc kho ảnh của giáo viên đã đầy.'
-          : message === 'photo_limit'
-            ? 'Câu này đã đủ ' + max + ' ảnh trên máy chủ. Tải lại trang để xem.'
+        if (message === 'photo_limit') {
+          // Máy chủ đã đủ ảnh (ví dụ thêm từ máy khác): bỏ ảnh này và hiện đúng những gì đang có
+          photos = photos.filter((p) => p !== photo);
+          showToast('Câu này đã đủ ' + max + ' ảnh.', 'info');
+          await load();
+        } else {
+          showToast(/row-level security/i.test(message)
+            ? 'Không tải được ảnh: đã hết giờ, đã nộp bài hoặc kho ảnh của giáo viên đã đầy.'
             : 'Chưa tải được ảnh. Kiểm tra mạng rồi bấm thử lại.', 'error');
+        }
+      } finally {
+        clearTimeout(timer);
       }
       render();
       onChange?.();

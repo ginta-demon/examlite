@@ -7,7 +7,7 @@ import {
   getPhotoContext, loadAnswerPhotos,
 } from './store.js';
 import { createPhotoBox, photoThumb, openPhoto } from './answer-photos.js';
-import { canPickExempt, settlePick, PICK_MAX_MS } from './leave-exempt.js';
+import { canPickExempt, settlePick, pickWarning, PICK_MAX_MS } from './leave-exempt.js';
 import { accountBarHtml, bindAccountBar } from './student-account.js';
 import { renderRedoPage } from './redo-view.js';
 import { sanitizeImageUrl } from './parser.js';
@@ -99,6 +99,15 @@ function endPickExemption(current) {
   current.pickStartedAt = 0; // mỗi lần bấm nút ảnh chỉ được miễn một lần ẩn trang
   writePick(current.attemptId, usedMs, 0);
   if (counted && !current.away) countLeave(current);
+}
+
+// Bài đã nộp thì không cần nhớ thời gian mở máy ảnh nữa
+function forgetPick(attemptId) {
+  try {
+    localStorage.removeItem(pickKey(attemptId));
+  } catch {
+    // Không ảnh hưởng gì
+  }
 }
 
 function countAnswered() {
@@ -433,6 +442,7 @@ function endedByServer(current, message) {
   current.done = true;
   current.submitted = true;
   dropUnsent(current.attemptId);
+  forgetPick(current.attemptId);
   showToast(message, 'info');
   if (run === current) {
     stopRun();
@@ -716,6 +726,7 @@ async function mountPhotoBoxes(current, list) {
         max: current.photoContext.max_photos,
         onChange: () => { if (run === current) updateProgressUi(); },
         onPick: () => { current.pickStartedAt = Date.now(); },
+        limitNote: () => (current.maxTabSwitches === null ? '' : pickWarning(current.pickUsedMs)),
         // Đóng hộp chọn file mà trang không hề bị ẩn (máy tính) thì thôi miễn trừ
         onPickEnd: () => { current.pickStartedAt = 0; },
       });
@@ -920,6 +931,7 @@ async function submitNow(auto) {
     current.submitted = true;
     current.done = true;
     dropUnsent(current.attemptId);
+    forgetPick(current.attemptId);
     preloadedResults.set(current.attemptId, result);
     clearInterval(current.timerId);
     clearTimeout(current.saveTimer);
