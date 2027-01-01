@@ -449,7 +449,8 @@ export async function loadAnswerPhotos(folder, { asTeacher = false } = {}) {
     .filter((photo) => photo.url);
 }
 
-const listSlots = async (folder) => unwrap(await student().storage.from(PHOTO_BUCKET).list(folder, { limit: 20 }));
+// signal: lần liệt kê trước khi tải cũng phải hủy được, nếu không ảnh kẹt mãi ở "Đang tải lên" khi mạng treo
+const listSlots = async (folder, signal) => unwrap(await student().storage.from(PHOTO_BUCKET).list(folder, { limit: 20 }, { signal }));
 const holds = (files, name, size) => files.some((f) => f.name === name && f.metadata?.size === size);
 
 // Gọi thẳng API storage thay vì qua supabase-js: cần hủy được yêu cầu đang gửi (signal), nếu không
@@ -472,7 +473,7 @@ async function postPhoto(path, blob, signal) {
 export async function uploadAnswerPhoto(folder, blob, { tried, onSlot, signal } = {}) {
   let previous = tried;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const files = await listSlots(folder);
+    const files = await listSlots(folder, signal);
     if (previous && holds(files, previous, blob.size)) return previous;
     const used = new Set(files.map((f) => f.name));
     const name = previous && !used.has(previous) ? previous : PHOTO_SLOTS.find((slot) => !used.has(slot));
@@ -486,7 +487,7 @@ export async function uploadAnswerPhoto(folder, blob, { tried, onSlot, signal } 
       if (!/already exists|duplicate/i.test(err.message)) throw err;
     }
     // Chỗ đã có ảnh: là chính ảnh này (yêu cầu trước tới trễ) hoặc ảnh khác
-    if (holds(await listSlots(folder), name, blob.size)) return name;
+    if (holds(await listSlots(folder, signal), name, blob.size)) return name;
     previous = '';
   }
   throw new Error('photo_limit');
