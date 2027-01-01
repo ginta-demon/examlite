@@ -78,7 +78,17 @@ Cấu hình local đã có sẵn trong `public/js/config.js`.
 - Giá và liên hệ: đặt `PRO_PRICE_TEXT`, `CONTACT_URL` (https, mailto hoặc tel), `CONTACT_PHONE`, `CONTACT_EMAIL` trong `public/js/config.js`. Để trống `PRO_PRICE_TEXT` thì không hiện giá. Địa chỉ liên hệ trong `privacy.html` sửa riêng.
 - Trước khi thu phí: rà soát pháp lý `privacy.html` và `terms.html`, chuyển Vercel khỏi gói Hobby (chỉ cho phi thương mại).
 
-## 6. Cấu trúc thư mục
+## 6. Ảnh bài giải tự luận
+
+Cần chạy `20260115000000_essay_photos.sql` (tạo bucket riêng tư `answer-photos` và các chính sách truy cập). Chưa chạy thì web ẩn phần ảnh, chấm tự luận chạy như cũ.
+
+- Học sinh chụp hoặc chọn tối đa 3 ảnh cho mỗi câu tự luận; ảnh được nén trên máy trước khi tải lên (thường 100-300 KB).
+- Giáo viên đánh dấu trên ảnh, ghi nhận xét và lưu nhận xét mẫu; học sinh xem lại ở trang kết quả.
+- Gói Free của Supabase có khoảng 1 GB lưu trữ. Khi gần đầy, vào tab Bài nộp của đề đã chấm xong và bấm "Xóa ảnh bài làm".
+- Xóa đề, xóa lớp hoặc gỡ giao đề qua web thì ảnh liên quan được dọn theo. Xóa trực tiếp trong Supabase thì ảnh còn lại trong Storage.
+- Đề giới hạn rời trang: lần mở máy ảnh ngay sau khi bấm nút ảnh không bị tính (tối đa 3 phút).
+
+## 7. Cấu trúc thư mục
 
 ```
 public/                 frontend tĩnh (index.html, privacy.html, terms.html, css, js)

@@ -22,6 +22,8 @@ import {
   listAttempts,
   getAttemptDetail,
   gradeAttempt,
+  listExamAnswerPhotos,
+  removeAnswerPhotos,
   getExamStats,
   getItemAnalysis,
   getRedoStats,
@@ -35,6 +37,8 @@ import { openPrintDialog } from './print-exam.js';
 import { rulesFieldsHtml, readRules, mountOverrides } from './assign-rules.js';
 import { MAX_VARIANTS } from './print-variants.js';
 import { describeBlocks } from './question-refs.js';
+import { mountEssayGrading } from './essay-grading.js';
+import { formatBytes } from './photo-marks.js';
 import {
   parseQuizContent,
   parseQuizFile,
@@ -2086,6 +2090,7 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
         </div>
         <div class="row" style="gap:0.5rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-outline" id="btn-export-xlsx">📊 Xuất Excel (.xlsx)</button>
+          <button type="button" class="btn btn-outline" id="btn-drop-photos" hidden></button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">⬇️ Xuất CSV điểm</button>
           <button type="button" class="btn btn-outline" id="btn-jump-stats" hidden>📈 Xem thống kê</button>
         </div>
@@ -2255,6 +2260,31 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
       '<div class="card" style="color:#dc2626;">' + escapeHtml(friendlyError(err)) + '</div>';
   }
 
+  // Ảnh bài giải chiếm dung lượng nhiều nhất: cho giáo viên xóa ảnh của đề đã chấm xong.
+  // Database chưa có chức năng ảnh (hoặc lỗi mạng) thì nút cứ ẩn.
+  const dropBtn = tabContainer.querySelector('#btn-drop-photos');
+  let examPhotos = [];
+  listExamAnswerPhotos(examId).then((photos) => {
+    examPhotos = photos || [];
+    if (!examPhotos.length) return;
+    const size = examPhotos.reduce((sum, p) => sum + p.size, 0);
+    dropBtn.textContent = '🗑 Xóa ảnh bài làm (' + examPhotos.length + ' ảnh, ' + formatBytes(size) + ')';
+    dropBtn.hidden = false;
+  }, () => {});
+  dropBtn.addEventListener('click', async () => {
+    if (!confirm('Xóa ' + examPhotos.length + ' ảnh bài làm của đề này? Điểm và nhận xét vẫn giữ, nhưng bạn và học sinh không xem lại được ảnh. Không hoàn tác được.')) return;
+    dropBtn.disabled = true;
+    try {
+      await removeAnswerPhotos(examPhotos.map((p) => p.name));
+      dropBtn.hidden = true;
+      showToast('Đã xóa ảnh bài làm của đề này.', 'success');
+    } catch (err) {
+      showToast(friendlyError(err), 'error');
+    } finally {
+      dropBtn.disabled = false;
+    }
+  });
+
   tabContainer.querySelector('#btn-export-csv').addEventListener('click', () => {
     if (!attemptsCache.length) {
       showToast('Chưa có bài nộp để xuất.', 'info');
@@ -2397,7 +2427,7 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
         const scoreControl = isEssay
           ? `<div class="row" style="gap:0.4rem; align-items:center;">
                <label style="font-size:0.85rem;">Điểm tự luận (tối đa ${item.points}):</label>
-               <input type="number" class="essay-grade-input" data-q-id="${escapeHtml(item.question_id)}" step="0.25" min="0" max="${item.points}" value="${item.earned}" style="width:80px; padding:0.2rem 0.4rem;">
+               <input type="number" class="essay-grade-input" data-q-id="${escapeHtml(item.question_id)}" step="0.25" min="0" max="${item.points}" value="${item.manual ? item.earned : ''}" placeholder="chưa chấm" style="width:96px; padding:0.2rem 0.4rem;">
              </div>`
           : `<span style="font-size:0.85rem; font-weight:600; color:${item.is_correct ? '#16a34a' : '#dc2626'};">${item.earned} / ${item.points} đ</span>`;
         return `
@@ -2408,7 +2438,8 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
             </div>
             <div style="margin-top:0.3rem;" class="sub-detail-math">${formatRichQuestionHtml(item.body?.text || '')}</div>
             ${figureHtml(item.body?.imageUrl, 'Hình câu ' + (idx + 1))}
-            <div style="margin-top:0.35rem; font-size:0.9rem;"><strong>Bài làm:</strong> ${formatTeacherAnswer(item)}</div>
+            <div style="margin-top:0.35rem; font-size:0.9rem;"><strong>Bài làm:</strong> <span data-answer-of="${escapeHtml(item.question_id)}">${formatTeacherAnswer(item)}</span></div>
+            ${isEssay ? `<div class="essay-tools" data-essay-tools="${escapeHtml(item.question_id)}"></div>` : ''}
             ${isEssay ? '' : `<div style="font-size:0.9rem; color:#15803d;"><strong>Đáp án:</strong> ${formatTeacherKey(item)}</div>`}
             ${item.explanation ? `<div style="font-size:0.85rem; color:#334155; margin-top:0.25rem;"><strong>Lời giải:</strong> ${formatRichQuestionHtml(item.explanation)}</div>` : ''}
             ${figureHtml(item.explanation_image, 'Hình lời giải câu ' + (idx + 1))}
@@ -2419,16 +2450,18 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
       </div>
     </div>`;
   renderMath(box);
+  const collectFeedback = mountEssayGrading(box, detail);
 
   box.querySelector('[data-save-grade]').addEventListener('click', async (e) => {
+    // Ô để trống là câu chưa chấm: học sinh vẫn thấy "Chờ giáo viên chấm" thay vì 0 điểm
     const manual = {};
     box.querySelectorAll('.essay-grade-input').forEach((inp) => {
-      manual[inp.dataset.qId] = Math.max(0, Number(inp.value) || 0);
+      if (inp.value.trim() !== '') manual[inp.dataset.qId] = Math.max(0, Number(inp.value) || 0);
     });
     const saveBtn = e.currentTarget;
     saveBtn.disabled = true;
     try {
-      const result = await gradeAttempt(attemptId, manual);
+      const result = await gradeAttempt(attemptId, manual, collectFeedback?.());
       await onGraded().catch(() => showToast('Đã lưu điểm nhưng chưa làm mới được bảng điểm. Hãy tải lại trang trước khi xuất file.', 'error'));
       const scoreEl = listEl.querySelector('[data-score-of="' + attemptId + '"]');
       if (scoreEl) scoreEl.textContent = Number(result.score).toFixed(2) + ' / ' + Number(result.max_score).toFixed(2) + ' đ';
