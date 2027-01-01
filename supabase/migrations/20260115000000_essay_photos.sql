@@ -3,7 +3,8 @@
 
 -- ---------------------------------------------------------------------
 -- Kho ảnh: riêng tư, chỉ JPEG, tối đa 1 MB mỗi ảnh
--- Đường dẫn: <teacher_id>/<attempt_id>/<question_id>/<tên>.jpg
+-- Đường dẫn: <teacher_id>/<attempt_id>/<question_id>/<1|2|3>.jpg
+-- Chỉ có 3 tên nên ràng buộc duy nhất của storage tự giới hạn số ảnh, kể cả khi tải song song.
 -- Đoạn đầu là giáo viên nên giáo viên vẫn dọn được ảnh khi đề, lớp hoặc bài nộp đã bị xoá.
 -- ---------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -13,7 +14,7 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
 
--- Học sinh được thêm ảnh: lượt làm của mình còn mở, câu tự luận của đúng đề đó, tối đa 3 ảnh mỗi câu
+-- Học sinh được thêm ảnh: lượt làm của mình còn mở, câu tự luận của đúng đề đó, kho của giáo viên còn chỗ
 create or replace function public._can_add_answer_photo(p_name text) returns boolean
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
@@ -21,7 +22,7 @@ declare
   parts text[];
   t public.attempts;
 begin
-  if p_name !~ ('^' || uuid_re || '/' || uuid_re || '/' || uuid_re || '/[a-z0-9-]{8,64}[.]jpg$') then
+  if p_name !~ ('^' || uuid_re || '/' || uuid_re || '/' || uuid_re || '/[123][.]jpg$') then
     return false;
   end if;
   parts := string_to_array(p_name, '/');
@@ -42,11 +43,11 @@ begin
     return false;
   end if;
 
+  -- Mỗi giáo viên tối đa 300 MB để một người không dùng hết 1 GB chung của gói Free
   return (
-    select count(*) from storage.objects o
-    where o.bucket_id = 'answer-photos'
-      and o.name like parts[1] || '/' || parts[2] || '/' || parts[3] || '/%'
-  ) < 3;
+    select coalesce(sum((o.metadata ->> 'size')::bigint), 0) from storage.objects o
+    where o.bucket_id = 'answer-photos' and o.name like parts[1] || '/%'
+  ) < 300 * 1024 * 1024;
 end $$;
 
 -- Ảnh thuộc lượt làm của người đang đăng nhập; p_open = true thì lượt đó còn phải đang mở
@@ -60,9 +61,13 @@ language sql stable security definer set search_path = public, pg_temp as $$
   );
 $$;
 
+-- Chỉ cho tải trực tiếp: storage không kiểm tra lại quyền khi tải qua đường ký sẵn hay tải nối tiếp,
+-- nên các đường đó sẽ cho thêm ảnh sau khi đã nộp bài
 drop policy if exists answer_photos_add on storage.objects;
 create policy answer_photos_add on storage.objects for insert to authenticated
-  with check (bucket_id = 'answer-photos' and public._can_add_answer_photo(name));
+  with check (bucket_id = 'answer-photos'
+    and storage.allow_only_operation('object.upload')
+    and public._can_add_answer_photo(name));
 
 drop policy if exists answer_photos_read on storage.objects;
 create policy answer_photos_read on storage.objects for select to authenticated
@@ -89,7 +94,7 @@ begin
   return jsonb_build_object('prefix', v_teacher || '/' || p_attempt_id, 'max_photos', 3);
 end $$;
 
--- Ảnh của một đề, để giáo viên giải phóng dung lượng
+-- Ảnh các bài đã xong của một đề (đã nộp hoặc hết giờ), để giáo viên giải phóng dung lượng
 create or replace function public.exam_answer_photos(p_exam_id uuid) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
@@ -97,14 +102,17 @@ begin
     raise exception 'not_found';
   end if;
   return (
-    select coalesce(jsonb_agg(jsonb_build_object('name', o.name, 'size', coalesce((o.metadata ->> 'size')::bigint, 0))), '[]'::jsonb)
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'name', o.name,
+             'size', coalesce((o.metadata ->> 'size')::bigint, 0),
+             'graded', t.manual_scores ? split_part(o.name, '/', 3))), '[]'::jsonb)
     from storage.objects o
+    join public.attempts t on t.id::text = split_part(o.name, '/', 2)
+    join public.exam_assignments a on a.id = t.assignment_id
     where o.bucket_id = 'answer-photos'
       and o.name like auth.uid()::text || '/%'
-      and split_part(o.name, '/', 2) in (
-        select t.id::text from public.attempts t
-        join public.exam_assignments a on a.id = t.assignment_id
-        where a.exam_id = p_exam_id)
+      and a.exam_id = p_exam_id
+      and (t.submitted_at is not null or now() > t.deadline + interval '30 seconds')
   );
 end $$;
 
@@ -183,7 +191,7 @@ begin
   end loop;
 
   if p_feedback is not null then
-    if jsonb_typeof(p_feedback) <> 'object' or octet_length(p_feedback::text) > 200000 then
+    if jsonb_typeof(p_feedback) <> 'object' or octet_length(p_feedback::text) > 600000 then
       raise exception 'invalid_feedback';
     end if;
     for k, v in select key, value from jsonb_each(p_feedback) loop

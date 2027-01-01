@@ -27,8 +27,8 @@ Tham khảo ý tưởng "nhận xét dùng lại" từ Plom (PaperLess Open Mark
 ### Lưu trữ
 
 - Bucket `answer-photos`: riêng tư, mỗi file tối đa 1 MB, chỉ nhận `image/jpeg`.
-- Đường dẫn: `<teacher_id>/<attempt_id>/<question_id>/<tên>.jpg`. Đoạn đầu là giáo viên nên giáo viên vẫn dọn được ảnh sau khi đề, lớp hoặc bài nộp đã bị xoá.
-- Học sinh được tải lên khi: lượt làm là của mình, chưa nộp, chưa quá `deadline + 30s`, câu thuộc đề và là tự luận, câu đó chưa đủ 3 ảnh. Được xoá ảnh của mình khi lượt làm còn mở. Xem được ảnh của mình. Không được ghi đè.
+- Đường dẫn: `<teacher_id>/<attempt_id>/<question_id>/<1|2|3>.jpg`. Đoạn đầu là giáo viên nên giáo viên vẫn dọn được ảnh sau khi đề, lớp hoặc bài nộp đã bị xoá.
+- Học sinh được tải lên khi: lượt làm là của mình, chưa nộp, chưa quá `deadline + 30s`, câu thuộc đề và là tự luận, kho của giáo viên chưa quá 300 MB. Chỉ có 3 tên file nên mỗi câu không quá 3 ảnh, kể cả khi tải song song. Chỉ cho tải trực tiếp: đường tải ký sẵn và tải nối tiếp không bị kiểm tra lại lúc tải nên bị chặn. Được xoá ảnh của mình khi lượt làm còn mở. Xem được ảnh của mình. Không được ghi đè.
 - Giáo viên xem và xoá được mọi ảnh trong thư mục của mình.
 - Trình duyệt nén ảnh trước khi tải lên: cạnh dài tối đa 1600 px, JPEG. Việc vẽ lại qua canvas cũng bỏ thông tin EXIF (gồm vị trí chụp).
 
@@ -45,14 +45,14 @@ Tham khảo ý tưởng "nhận xét dùng lại" từ Plom (PaperLess Open Mark
 
 - Dưới ô chữ của mỗi câu tự luận có nút "Chụp hoặc chọn ảnh bài giải", ảnh thu nhỏ, nút xoá. Ảnh tải lên ngay khi chọn; lỗi mạng thì có nút thử lại.
 - Câu có ảnh được tính là đã làm. Nộp bài khi còn ảnh đang tải thì chờ tải xong; ảnh bị lỗi thì hỏi lại.
-- **Đề giới hạn rời trang**: mở máy ảnh làm trang bị ẩn. Lần ẩn trang ngay sau khi bấm nút ảnh không bị tính, tối đa 3 phút; quá 3 phút thì tính như bình thường.
+- **Đề giới hạn rời trang**: mở máy ảnh làm trang bị ẩn. Lần ẩn trang ngay sau khi bấm nút ảnh không bị tính, tối đa 3 phút mỗi lần và 10 phút cộng dồn mỗi lượt; vượt thì tính như bình thường. Mốc được ghi trên máy nên đóng tab rồi mở lại vẫn bị tính.
 
 ### Giáo viên
 
 - Ở chi tiết bài nộp: ảnh thu nhỏ, bấm vào để mở khung chấm (Bút, ✓, ✗, Hoàn tác, Xoá hết, Xong).
 - Ô nhận xét cho từng câu tự luận, các nhận xét mẫu bấm để chèn, "Lưu thành mẫu".
 - "Lưu điểm chấm" lưu cả điểm, dấu và nhận xét. Ô điểm của câu chưa chấm để trống; chỉ câu có nhập mới được ghi là đã chấm.
-- "Xoá ảnh bài làm của đề này" để giải phóng dung lượng (điểm và nhận xét giữ nguyên).
+- "Xoá ảnh bài làm của đề này" để giải phóng dung lượng (chỉ bài đã nộp hoặc hết giờ; điểm và nhận xét giữ nguyên).
 - Xoá đề, xoá lớp, gỡ giao đề: sau đó web dọn luôn ảnh không còn thuộc bài nộp nào.
 
 ### Khi chưa chạy SQL
@@ -62,6 +62,6 @@ Web được triển khai trước. Thiếu RPC `photo_context` hoặc thiếu `
 ## Giới hạn đã biết
 
 - Một số máy Android ít RAM tắt tab khi mở máy ảnh. Bài làm và ảnh đã tải vẫn còn; ảnh đang chụp phải chụp lại.
-- Miễn trừ rời trang khi chụp ảnh có thể bị lợi dụng để xem ứng dụng khác trong tối đa 3 phút. Chống gian lận ở trình duyệt chỉ mang tính tương đối.
+- Miễn trừ rời trang khi chụp ảnh có thể bị lợi dụng để xem ứng dụng khác (tối đa 3 phút mỗi lần, 10 phút mỗi lượt). Chống gian lận ở trình duyệt chỉ mang tính tương đối.
 - Học sinh có thể chọn ảnh đã chụp từ trước.
 - 1 GB chứa khoảng 4.000-6.000 ảnh; giáo viên cần xoá ảnh cũ khi gần đầy.

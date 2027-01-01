@@ -2271,8 +2271,12 @@ async function renderSubmissionsTab(tabContainer, exams, rootContainer, admin) {
     dropBtn.textContent = '🗑 Xóa ảnh bài làm (' + examPhotos.length + ' ảnh, ' + formatBytes(size) + ')';
     dropBtn.hidden = false;
   }, () => {});
+  const ungradedNote = () => {
+    const ungraded = examPhotos.filter((p) => !p.graded).length;
+    return ungraded ? ' Trong đó ' + ungraded + ' ảnh thuộc câu chưa chấm điểm.' : '';
+  };
   dropBtn.addEventListener('click', async () => {
-    if (!confirm('Xóa ' + examPhotos.length + ' ảnh bài làm của đề này? Điểm và nhận xét vẫn giữ, nhưng bạn và học sinh không xem lại được ảnh. Không hoàn tác được.')) return;
+    if (!confirm('Xóa ' + examPhotos.length + ' ảnh của các bài đã nộp hoặc hết giờ?' + ungradedNote() + ' Điểm và nhận xét vẫn giữ, nhưng bạn và học sinh không xem lại được ảnh. Không hoàn tác được.')) return;
     dropBtn.disabled = true;
     try {
       await removeAnswerPhotos(examPhotos.map((p) => p.name));
@@ -2351,6 +2355,8 @@ function renderScoreSummary(box, attempts, className = '') {
 async function toggleAttemptDetail(listEl, attemptId, onGraded) {
   const box = listEl.querySelector('[data-detail-of="' + attemptId + '"]');
   if (box.dataset.open === '1') {
+    if (box.dataset.dirty === '1' && !confirm('Bạn chưa lưu điểm và nhận xét của bài này. Đóng lại và bỏ thay đổi?')) return;
+    box.dataset.dirty = '';
     box.innerHTML = '';
     box.dataset.open = '';
     return;
@@ -2450,7 +2456,10 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
       </div>
     </div>`;
   renderMath(box);
-  const collectFeedback = mountEssayGrading(box, detail);
+  box.dataset.dirty = '';
+  const markDirty = () => { box.dataset.dirty = '1'; };
+  const collectFeedback = mountEssayGrading(box, detail, { onChange: markDirty });
+  box.querySelectorAll('.essay-grade-input').forEach((inp) => inp.addEventListener('input', markDirty));
 
   box.querySelector('[data-save-grade]').addEventListener('click', async (e) => {
     // Ô để trống là câu chưa chấm: học sinh vẫn thấy "Chờ giáo viên chấm" thay vì 0 điểm
@@ -2460,8 +2469,13 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
     });
     const saveBtn = e.currentTarget;
     saveBtn.disabled = true;
+    // Khóa khung chấm tới khi vẽ lại xong: sửa trong lúc đang lưu sẽ mất khi vẽ lại
+    const panel = box.firstElementChild;
+    const feedback = collectFeedback?.();
+    panel.inert = true;
     try {
-      const result = await gradeAttempt(attemptId, manual, collectFeedback?.());
+      const result = await gradeAttempt(attemptId, manual, feedback);
+      box.dataset.dirty = '';
       await onGraded().catch(() => showToast('Đã lưu điểm nhưng chưa làm mới được bảng điểm. Hãy tải lại trang trước khi xuất file.', 'error'));
       const scoreEl = listEl.querySelector('[data-score-of="' + attemptId + '"]');
       if (scoreEl) scoreEl.textContent = Number(result.score).toFixed(2) + ' / ' + Number(result.max_score).toFixed(2) + ' đ';
@@ -2470,6 +2484,7 @@ function renderAttemptDetail(box, detail, attemptId, listEl, onGraded) {
     } catch (err) {
       showToast(friendlyError(err), 'error');
       saveBtn.disabled = false;
+      panel.inert = false;
     }
   });
 }

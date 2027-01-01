@@ -1,9 +1,20 @@
 // Ảnh bài giải tự luận: học sinh tải lên, giáo viên đánh dấu, cả hai cùng xem.
-import { uploadAnswerPhoto, removeAnswerPhoto, loadAnswerPhotos } from './store.js';
+import { uploadAnswerPhoto, removeAnswerPhoto, discardAnswerPhoto, loadAnswerPhotos } from './store.js';
 import { fitSize, marksSvg, cleanMarks } from './photo-marks.js';
 import { showToast } from './ui-helpers.js';
 
 const MAX_SIDE = 1600;
+// Mạng đổi giữa Wi-Fi và 4G có thể làm yêu cầu tải lên treo mãi; quá hạn thì cho thử lại
+const UPLOAD_TIMEOUT_MS = 45000;
+// Số lần popstate do chính khung ảnh gây ra khi đóng, cần bỏ qua
+let ownPops = 0;
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('upload_timeout')), ms);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -96,10 +107,25 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
   const close = () => {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', close);
+    window.removeEventListener('popstate', onPop);
     overlay.remove();
   };
   const onKey = (event) => { if (event.key === 'Escape') finish(); };
   const finish = () => {
+    const pushed = Boolean(history.state?.examlitePhoto);
+    close();
+    if (pushed) {
+      ownPops += 1;
+      history.back();
+    }
+    onDone?.(list);
+  };
+  // Nút Back của điện thoại đóng ảnh (giữ dấu đã vẽ) chứ không rời trang làm bài
+  const onPop = () => {
+    if (ownPops > 0) {
+      ownPops -= 1;
+      return;
+    }
     close();
     onDone?.(list);
   };
@@ -125,12 +151,14 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
     const box = canvas.getBoundingClientRect();
     return [((event.clientX - box.left) / box.width) * 1000, ((event.clientY - box.top) / box.height) * 1000];
   };
+  let strokePointer = null; // lòng bàn tay chạm thêm không được cắt ngang nét đang vẽ
   canvas.addEventListener('pointerdown', (event) => {
-    if (tool === 'view' || !event.isPrimary) return;
+    if (tool === 'view' || !event.isPrimary || stroke) return;
     event.preventDefault();
     const [x, y] = point(event);
     if (tool === 'pen') {
       canvas.setPointerCapture(event.pointerId);
+      strokePointer = event.pointerId;
       stroke = { t: 'pen', p: [[x, y]] };
     } else {
       list = cleanMarks([...list, { t: tool, x, y }]);
@@ -138,16 +166,16 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
     draw();
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (!stroke || !event.isPrimary) return;
+    if (!stroke || event.pointerId !== strokePointer) return;
     const [x, y] = point(event);
     const [lastX, lastY] = stroke.p[stroke.p.length - 1];
     // Bỏ các điểm quá sát nhau để nét vẽ không phình dữ liệu
-    if (Math.hypot(x - lastX, y - lastY) < 4) return;
+    if (Math.hypot(x - lastX, y - lastY) < 5) return;
     stroke.p.push([x, y]);
     draw();
   });
-  const endStroke = () => {
-    if (!stroke) return;
+  const endStroke = (event) => {
+    if (!stroke || event.pointerId !== strokePointer) return;
     list = cleanMarks([...list, stroke]);
     stroke = null;
     draw();
@@ -158,6 +186,8 @@ export function openPhoto(url, { marks = [], onDone } = {}) {
   setTool(tool);
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', close);
+  window.addEventListener('popstate', onPop);
+  history.pushState({ examlitePhoto: true }, '');
   document.body.append(overlay);
 }
 
@@ -179,7 +209,7 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
   status.setAttribute('role', 'status');
   element.append(add, input, thumbs, status);
 
-  let photos = []; // { name, url, status: 'done' | 'uploading' | 'failed', blob }
+  let photos = []; // { name, url, status: 'done' | 'uploading' | 'failed', blob }; name là chỗ trên máy chủ
   let queue = Promise.resolve(); // tải lần lượt để không vượt số ảnh cho phép
   let adding = 0;
 
@@ -204,13 +234,19 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
     render();
     queue = queue.then(async () => {
       try {
-        await uploadAnswerPhoto(folder + '/' + photo.name, photo.blob);
+        photo.name = await withTimeout(uploadAnswerPhoto(folder, photo.blob, {
+          tried: photo.name,
+          onSlot: (slot) => { photo.name = slot; },
+        }), UPLOAD_TIMEOUT_MS);
         photo.status = 'done';
       } catch (err) {
         photo.status = 'failed';
-        showToast(/row-level security/i.test(String(err?.message))
-          ? 'Không tải được ảnh: đã hết giờ, đã nộp bài hoặc đủ số ảnh.'
-          : 'Chưa tải được ảnh. Kiểm tra mạng rồi bấm thử lại.', 'error');
+        const message = String(err?.message);
+        showToast(/row-level security/i.test(message)
+          ? 'Không tải được ảnh: đã hết giờ, đã nộp bài hoặc kho ảnh của giáo viên đã đầy.'
+          : message === 'photo_limit'
+            ? 'Câu này đã đủ ' + max + ' ảnh trên máy chủ. Tải lại trang để xem.'
+            : 'Chưa tải được ảnh. Kiểm tra mạng rồi bấm thử lại.', 'error');
       }
       render();
       onChange?.();
@@ -219,6 +255,8 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
   }
 
   async function removePhoto(photo) {
+    // Ảnh lỗi có thể vẫn đã tới máy chủ; không xóa được lúc này thì lần mở sau sẽ hiện lại
+    if (photo.status === 'failed') discardAnswerPhoto(folder, photo.name, photo.blob.size).catch(() => {});
     if (photo.status === 'done') {
       if (!confirm('Xóa ảnh này?')) return;
       try {
@@ -244,9 +282,7 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
         showToast(err.message, 'error');
         continue;
       }
-      // Tên bắt đầu bằng thời gian để ảnh luôn xếp theo thứ tự chụp
-      const name = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + '.jpg';
-      const photo = { name, blob, url: URL.createObjectURL(blob), status: 'uploading' };
+      const photo = { name: '', blob, url: URL.createObjectURL(blob), status: 'uploading' };
       photos.push(photo);
       send(photo);
     }
@@ -268,7 +304,9 @@ export function createPhotoBox({ folder, max, onChange, onPick, onPickEnd }) {
   async function load() {
     try {
       const saved = await loadAnswerPhotos(folder);
-      photos = [...saved.map((p) => ({ name: p.name, url: p.url, status: 'done' })), ...photos];
+      // Ảnh vừa chụp có thể đã tải xong trước khi danh sách về: không hiện hai lần
+      const known = new Set(photos.map((p) => p.name));
+      photos = [...saved.filter((p) => !known.has(p.name)).map((p) => ({ name: p.name, url: p.url, status: 'done' })), ...photos];
       render();
       onChange?.();
     } catch {

@@ -433,20 +433,47 @@ export async function gradeAttempt(attemptId, manualScores, feedback) {
 
 const PHOTO_BUCKET = 'answer-photos';
 
-// Trả về các ảnh trong thư mục của một câu kèm đường dẫn xem có hạn 1 giờ
+// Mỗi câu có 3 chỗ để ảnh; tên cố định nên máy chủ không bao giờ giữ quá 3 ảnh
+const PHOTO_SLOTS = ['1.jpg', '2.jpg', '3.jpg'];
+
+// Trả về các ảnh trong thư mục của một câu, theo thứ tự tải lên, kèm đường dẫn xem có hạn 4 giờ
 export async function loadAnswerPhotos(folder, { asTeacher = false } = {}) {
   const bucket = (asTeacher ? teacher() : student()).storage.from(PHOTO_BUCKET);
-  const files = unwrap(await bucket.list(folder, { limit: 20, sortBy: { column: 'name', order: 'asc' } }));
-  const names = files.map((f) => f.name).filter((name) => name.endsWith('.jpg'));
-  if (!names.length) return [];
-  const signed = unwrap(await bucket.createSignedUrls(names.map((name) => folder + '/' + name), 3600));
-  return names.map((name, i) => ({ name, url: signed[i]?.signedUrl || '' })).filter((photo) => photo.url);
+  const files = unwrap(await bucket.list(folder, { limit: 20 }))
+    .filter((f) => PHOTO_SLOTS.includes(f.name))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  if (!files.length) return [];
+  const signed = unwrap(await bucket.createSignedUrls(files.map((f) => folder + '/' + f.name), 4 * 3600));
+  return files
+    .map((f, i) => ({ name: f.name, size: f.metadata?.size, url: signed[i]?.signedUrl || '' }))
+    .filter((photo) => photo.url);
 }
 
-export async function uploadAnswerPhoto(path, blob) {
-  const { error } = await student().storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg' });
-  // Lần trước đã tải xong nhưng mất kết quả trả về: ảnh đã ở trên máy chủ
-  if (error && !/already exists|duplicate/i.test(error.message)) throw error;
+const listSlots = async (folder) => unwrap(await student().storage.from(PHOTO_BUCKET).list(folder, { limit: 20 }));
+const holds = (files, name, size) => files.some((f) => f.name === name && f.metadata?.size === size);
+
+// Tải một ảnh vào chỗ còn trống, trả về tên đã dùng.
+// tried là chỗ của lần thử trước (lỗi mạng): ảnh có thể đã tới máy chủ dù không nhận được kết quả.
+export async function uploadAnswerPhoto(folder, blob, { tried, onSlot } = {}) {
+  let previous = tried;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const files = await listSlots(folder);
+    if (previous && holds(files, previous, blob.size)) return previous;
+    const used = new Set(files.map((f) => f.name));
+    const name = previous && !used.has(previous) ? previous : PHOTO_SLOTS.find((slot) => !used.has(slot));
+    if (!name) break;
+    onSlot?.(name);
+    const { error } = await student().storage.from(PHOTO_BUCKET).upload(folder + '/' + name, blob, { contentType: 'image/jpeg' });
+    if (!error) return name;
+    if (!/already exists|duplicate/i.test(error.message)) throw error;
+    previous = ''; // chỗ này vừa bị ảnh khác chiếm
+  }
+  throw new Error('photo_limit');
+}
+
+// Bỏ một ảnh tải lỗi: nếu thật ra nó đã tới máy chủ thì xóa luôn
+export async function discardAnswerPhoto(folder, name, size) {
+  if (name && holds(await listSlots(folder), name, size)) await removeAnswerPhoto(folder + '/' + name);
 }
 
 export async function removeAnswerPhoto(path) {

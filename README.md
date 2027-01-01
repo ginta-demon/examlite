@@ -86,7 +86,8 @@ Cần chạy `20260115000000_essay_photos.sql` (tạo bucket riêng tư `answer-
 - Giáo viên đánh dấu trên ảnh, ghi nhận xét và lưu nhận xét mẫu; học sinh xem lại ở trang kết quả.
 - Gói Free của Supabase có khoảng 1 GB lưu trữ. Khi gần đầy, vào tab Bài nộp của đề đã chấm xong và bấm "Xóa ảnh bài làm".
 - Xóa đề, xóa lớp hoặc gỡ giao đề qua web thì ảnh liên quan được dọn theo. Xóa trực tiếp trong Supabase thì ảnh còn lại trong Storage.
-- Đề giới hạn rời trang: lần mở máy ảnh ngay sau khi bấm nút ảnh không bị tính (tối đa 3 phút).
+- Đề giới hạn rời trang: lần mở máy ảnh ngay sau khi bấm nút ảnh không bị tính (tối đa 3 phút mỗi lần, 10 phút mỗi lượt làm).
+- Mỗi giáo viên tối đa 300 MB ảnh, để một tài khoản không dùng hết 1 GB chung.
 
 ## 7. Cấu trúc thư mục
 

@@ -7,6 +7,7 @@ import {
   getPhotoContext, loadAnswerPhotos,
 } from './store.js';
 import { createPhotoBox, photoThumb, openPhoto } from './answer-photos.js';
+import { canPickExempt, settlePick, PICK_MAX_MS } from './leave-exempt.js';
 import { accountBarHtml, bindAccountBar } from './student-account.js';
 import { renderRedoPage } from './redo-view.js';
 import { sanitizeImageUrl } from './parser.js';
@@ -22,8 +23,8 @@ import {
 const PROFILE_KEY = 'examlite_student_profile_v2';
 const SAVE_DEBOUNCE_MS = 800;
 const TAB_SWITCH_COOLDOWN_MS = 3000;
-// Mở máy ảnh làm trang bị ẩn: lần ẩn ngay sau khi bấm nút ảnh không tính là rời trang, trong chừng này
-const PHOTO_PICK_GRACE_MS = 3 * 60 * 1000;
+// Thời gian miễn đếm rời trang khi mở máy ảnh, ghi lại trên máy để đóng tab rồi mở lại vẫn bị tính
+const pickKey = (attemptId) => 'examlite_photo_pick_' + attemptId;
 
 // Lượt làm bài đang mở trong trình duyệt (chỉ một lượt tại một thời điểm)
 let run = null;
@@ -71,6 +72,33 @@ function errorCard(message, backHash = '#student') {
 // Câu tự luận có ảnh cũng là đã làm
 function isDone(q) {
   return isAnswered(q.type, run.answers[q.id]) || (run.photoBoxes.get(q.id)?.count() || 0) > 0;
+}
+
+function readPick(attemptId) {
+  try {
+    return { usedMs: 0, hiddenAt: 0, ...JSON.parse(localStorage.getItem(pickKey(attemptId)) || '{}') };
+  } catch {
+    return { usedMs: 0, hiddenAt: 0 };
+  }
+}
+
+function writePick(attemptId, usedMs, hiddenAt) {
+  try {
+    localStorage.setItem(pickKey(attemptId), JSON.stringify({ usedMs, hiddenAt }));
+  } catch {
+    // Trình duyệt chặn lưu trữ: chỉ giới hạn được trong lúc trang còn mở
+  }
+}
+
+// Kết thúc lần ẩn trang do mở máy ảnh (quay lại trang, hoặc mở lại đề sau khi tab bị đóng)
+function endPickExemption(current) {
+  if (!current.pickHiddenAt) return;
+  const { counted, usedMs } = settlePick(Date.now() - current.pickHiddenAt, current.pickUsedMs);
+  current.pickUsedMs = usedMs;
+  current.pickHiddenAt = 0;
+  current.pickStartedAt = 0; // mỗi lần bấm nút ảnh chỉ được miễn một lần ẩn trang
+  writePick(current.attemptId, usedMs, 0);
+  if (counted && !current.away) countLeave(current);
 }
 
 function countAnswered() {
@@ -293,15 +321,12 @@ function onBeforeUnload(event) {
 function onVisibilityChange() {
   if (!run || run.submitted) return;
   if (document.hidden) {
-    if (run.pickStartedAt && Date.now() - run.pickStartedAt < PHOTO_PICK_GRACE_MS) run.pickHiddenAt = Date.now();
-    else if (!run.away) countLeave(run);
+    if (run.pickStartedAt && Date.now() - run.pickStartedAt < PICK_MAX_MS && canPickExempt(run.pickUsedMs)) {
+      run.pickHiddenAt = Date.now();
+      writePick(run.attemptId, run.pickUsedMs, run.pickHiddenAt);
+    } else if (!run.away) countLeave(run);
   } else {
-    if (run.pickHiddenAt) {
-      // Chỉ miễn một lần ẩn trang cho mỗi lần bấm nút ảnh, và không quá thời gian cho phép
-      if (Date.now() - run.pickHiddenAt > PHOTO_PICK_GRACE_MS && !run.away) countLeave(run);
-      run.pickHiddenAt = 0;
-      run.pickStartedAt = 0;
-    }
+    endPickExemption(run);
     showLeaveWarning(run);
     keepScreenOn(run);
   }
@@ -528,7 +553,8 @@ async function startExam(container, assignmentId, password) {
     photoBoxes: new Map(), // câu tự luận -> khung ảnh, giữ lại khi vẽ lại màn làm bài
     photoContext: undefined, // undefined: chưa hỏi; null: database chưa có chức năng ảnh
     pickStartedAt: 0,
-    pickHiddenAt: 0,
+    pickHiddenAt: readPick(data.attempt_id).hiddenAt,
+    pickUsedMs: readPick(data.attempt_id).usedMs,
     done: false,
     container: null,
     studentName: loadProfile().name || '',
@@ -538,6 +564,7 @@ async function startExam(container, assignmentId, password) {
   window.addEventListener('hashchange', onHashChange);
   renderTaking(container);
   if (run.dirty) scheduleSave();
+  endPickExemption(run); // tab bị đóng giữa lúc chụp ảnh: giờ mới tính
 }
 
 // Đề đảo câu: số câu được nhắc trong đề ("ở Câu 23") đổi theo số đang hiển thị
@@ -860,8 +887,7 @@ async function submitNow(auto) {
     // Không đợi quá giờ làm bài: hết giờ thì máy chủ không nhận ảnh nữa
     const done = await photosSettled(current, auto ? 15000 : Math.min(60000, Math.max(5000, current.deadlineMs - Date.now())));
     if (run !== current || current.done) return;
-    if (!done && !auto) {
-      showToast('Ảnh chưa tải lên xong. Kiểm tra mạng rồi nộp lại.', 'error');
+    if (!done && !auto && !confirm('Có ảnh bài giải chưa tải lên xong. Nộp bài ngay mà không có ảnh đó?')) {
       release();
       return;
     }

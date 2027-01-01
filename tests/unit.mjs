@@ -679,3 +679,18 @@ test('Dung lượng ảnh hiển thị dễ đọc', async () => {
   assert.equal(formatBytes(150 * 1024), '150 KB');
   assert.equal(formatBytes(48.25 * 1024 * 1024), '48,3 MB');
 });
+
+test('Mở máy ảnh: không tính là rời trang trong 3 phút mỗi lần và 10 phút mỗi lượt làm', async () => {
+  const { settlePick, canPickExempt } = await load('leave-exempt.js');
+  const min = 60_000;
+  assert.deepEqual(settlePick(1 * min, 0), { counted: false, usedMs: 1 * min });
+  assert.deepEqual(settlePick(3 * min, 0), { counted: false, usedMs: 3 * min });
+  // Quá 3 phút thì tính, và chỉ trừ vào phần miễn trừ tối đa của một lần
+  assert.deepEqual(settlePick(20 * min, 0), { counted: true, usedMs: 3 * min });
+  // Hết 10 phút cộng dồn thì các lần ngắn cũng bị tính
+  assert.deepEqual(settlePick(2 * min, 9 * min), { counted: true, usedMs: 11 * min });
+  assert.equal(canPickExempt(9 * min), true);
+  assert.equal(canPickExempt(10 * min), false);
+  // Đồng hồ máy bị chỉnh lùi không trả lại thời gian miễn trừ
+  assert.deepEqual(settlePick(-5 * min, 2 * min), { counted: false, usedMs: 2 * min });
+});

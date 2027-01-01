@@ -1252,7 +1252,7 @@ body.printing > :not(#print-root):not(#toast-container) { display: none !importa
 .photo-toolbar .btn { min-height: 44px; }
 .photo-toolbar .btn[aria-pressed="true"] { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
 .photo-stage { flex: 1; overflow: auto; display: flex; padding: 0.5rem; }
-.photo-canvas { position: relative; margin: auto; line-height: 0; user-select: none; }
+.photo-canvas { position: relative; margin: auto; line-height: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .photo-canvas img { display: block; max-width: calc(100vw - 1rem); max-height: calc(100vh - 140px); -webkit-user-drag: none; }
 .photo-canvas.is-zoomed img { max-width: none; max-height: none; width: 220vw; }
 .photo-canvas.is-drawing { touch-action: none; cursor: crosshair; }
