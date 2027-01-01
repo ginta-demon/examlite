@@ -838,6 +838,130 @@ async function main() {
     for (const id of made) await admin.auth.admin.deleteUser(id);
   }
 
+  // ---------- Ảnh bài giải tự luận và chấm trên ảnh ----------
+  {
+    const made = [];
+    const account = async (name) => {
+      const email = name + stamp + '@example.test';
+      const user = must(await admin.auth.admin.createUser({ email, password: PW, email_confirm: true }), 'tạo ' + name).user;
+      const client = mk();
+      must(await client.auth.signInWithPassword({ email, password: PW }), 'đăng nhập ' + name);
+      made.push(user.id);
+      return { client, id: user.id };
+    };
+    const tp = await account('tp');
+    const tq = await account('tpo');
+    const p1 = await account('p1');
+    const p2 = await account('p2');
+    const teacher = tp.client;
+    const cls = must(await teacher.from('classes').insert({ teacher_id: tp.id, name: 'Lớp ảnh' }).select().single(), 'class P');
+    for (const s of [p1, p2]) must(await s.client.rpc('join_class', { p_code: cls.join_code, p_name: 'HS ảnh', p_info: '' }), 'join P');
+    const exam = must(await teacher.rpc('save_exam', { p_exam: { ...buildExam(), title: 'Đề ảnh ' + stamp } }), 'save P');
+    const qs = must(await teacher.from('questions').select('id, type').eq('exam_id', exam), 'câu hỏi P');
+    const essay = qs.find((q) => q.type === 'essay').id;
+    const mc = qs.find((q) => q.type === 'multiple_choice').id;
+    const asg = must(await teacher.rpc('assign_exam', { p_exam_id: exam, p_class_id: cls.id, p_opens_at: null, p_closes_at: null, p_max_attempts: 3 }), 'assign P');
+    const run1 = must(await p1.client.rpc('start_attempt', { p_assignment_id: asg }), 'start p1');
+
+    const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=', 'base64');
+    const bucket = (s) => s.client.storage.from('answer-photos');
+    const put = (s, path, data = JPEG, opts = {}) => bucket(s).upload(path, data, { contentType: 'image/jpeg', ...opts });
+    const rejected = async (name, call) => {
+      const res = await call;
+      check(name, Boolean(res.error), res.error ? '' : JSON.stringify(res.data));
+    };
+    const stored = async (folder) => must(await admin.storage.from('answer-photos').list(folder), 'liệt kê').map((f) => f.name).sort();
+
+    const ctx = must(await p1.client.rpc('photo_context', { p_attempt_id: run1.attempt_id }), 'photo_context');
+    check('ảnh: học sinh được cấp thư mục của lượt làm', ctx.prefix === tp.id + '/' + run1.attempt_id && ctx.max_photos === 3, JSON.stringify(ctx));
+    await expectError('ảnh: không lấy được thư mục lượt của người khác', p2.client.rpc('photo_context', { p_attempt_id: run1.attempt_id }), 'attempt_not_found');
+    await expectError('ảnh: khách chưa đăng nhập không gọi được', mk().rpc('photo_context', { p_attempt_id: run1.attempt_id }), 'permission denied');
+
+    const folder = ctx.prefix + '/' + essay;
+    const path = (name) => folder + '/' + name + '.jpg';
+    const up = await put(p1, path('aaaaaaaa'));
+    check('ảnh: học sinh tải ảnh câu tự luận của mình', !up.error, up.error?.message);
+    await rejected('ảnh: không tải cho câu không phải tự luận', put(p1, ctx.prefix + '/' + mc + '/aaaaaaaa.jpg'));
+    await rejected('ảnh: không tải vào thư mục giáo viên khác', put(p1, tq.id + '/' + run1.attempt_id + '/' + essay + '/aaaaaaaa.jpg'));
+    await rejected('ảnh: không tải vào lượt làm của bạn khác', put(p2, path('bbbbbbbb')));
+    await rejected('ảnh: tên file lạ bị từ chối', put(p1, folder + '/bai lam.png'));
+    await rejected('ảnh: thư mục lồng thêm bị từ chối', put(p1, folder + '/x/aaaaaaaa.jpg'));
+    await rejected('ảnh: chỉ nhận JPEG', put(p1, path('cccccccc'), JPEG, { contentType: 'image/png' }));
+    await rejected('ảnh: file trên 1 MB bị từ chối', put(p1, path('cccccccc'), Buffer.concat([JPEG, Buffer.alloc(1024 * 1024)])));
+    await rejected('ảnh: không ghi đè ảnh đã tải', put(p1, path('aaaaaaaa'), JPEG, { upsert: true }));
+    must(await put(p1, path('bbbbbbbb')), 'ảnh 2');
+    must(await put(p1, path('cccccccc')), 'ảnh 3');
+    await rejected('ảnh: tối đa 3 ảnh mỗi câu', put(p1, path('dddddddd')));
+
+    const mine = await bucket(p1).createSignedUrl(path('aaaaaaaa'), 60);
+    check('ảnh: học sinh xem được ảnh của mình', Boolean(mine.data?.signedUrl), mine.error?.message);
+    await rejected('ảnh: bạn khác không xem được', bucket(p2).createSignedUrl(path('aaaaaaaa'), 60));
+    await rejected('ảnh: giáo viên khác không xem được', bucket(tq).createSignedUrl(path('aaaaaaaa'), 60));
+    await rejected('ảnh: khách không tải về được', mk().storage.from('answer-photos').download(path('aaaaaaaa')));
+    const signed = must(await bucket(tp).createSignedUrls([path('aaaaaaaa'), path('bbbbbbbb')], 60), 'giáo viên ký link');
+    check('ảnh: giáo viên của đề xem được', signed.every((s) => s.signedUrl), JSON.stringify(signed));
+
+    await bucket(p2).remove([path('cccccccc')]);
+    check('ảnh: bạn khác không xoá được', (await stored(folder)).length === 3);
+    await bucket(p1).remove([path('cccccccc')]);
+    check('ảnh: học sinh xoá được ảnh khi đang làm', (await stored(folder)).join() === 'aaaaaaaa.jpg,bbbbbbbb.jpg', (await stored(folder)).join());
+
+    const listed = must(await teacher.rpc('exam_answer_photos', { p_exam_id: exam }), 'exam_answer_photos');
+    check('ảnh: giáo viên liệt kê ảnh của đề kèm dung lượng', listed.length === 2 && listed.every((f) => f.size === JPEG.length && f.name.startsWith(folder + '/')), JSON.stringify(listed));
+    await expectError('ảnh: giáo viên khác không liệt kê được', tq.client.rpc('exam_answer_photos', { p_exam_id: exam }), 'not_found');
+    await expectError('ảnh: học sinh không liệt kê được', p1.client.rpc('exam_answer_photos', { p_exam_id: exam }), 'not_found');
+    check('ảnh: ảnh còn bài nộp thì không tính là mồ côi', must(await teacher.rpc('orphan_answer_photos'), 'orphan').length === 0);
+
+    must(await p1.client.rpc('submit_attempt', { p_attempt_id: run1.attempt_id }), 'submit p1');
+    await rejected('ảnh: đã nộp thì không tải thêm', put(p1, path('eeeeeeee')));
+    await bucket(p1).remove([path('aaaaaaaa')]);
+    check('ảnh: đã nộp thì không xoá được', (await stored(folder)).length === 2);
+
+    const run2 = must(await p2.client.rpc('start_attempt', { p_assignment_id: asg }), 'start p2');
+    must(await admin.from('attempts').update({ deadline: new Date(Date.now() - 60_000).toISOString() }).eq('id', run2.attempt_id), 'ép hết giờ p2');
+    await rejected('ảnh: quá hạn làm bài thì không tải thêm', put(p2, tp.id + '/' + run2.attempt_id + '/' + essay + '/aaaaaaaa.jpg'));
+
+    // Chấm trên ảnh
+    const detail = must(await teacher.rpc('get_attempt_detail', { p_attempt_id: run1.attempt_id }), 'detail');
+    check('chấm: chi tiết bài có thư mục ảnh', detail.photo_prefix === ctx.prefix, String(detail.photo_prefix));
+    const note = { comment: 'Thiếu điều kiện xác định', marks: { 'aaaaaaaa.jpg': [{ t: 'ok', x: 100, y: 200 }, { t: 'pen', p: [[0, 0], [10, 20]] }] } };
+    const grade = (manual, feedback, who = teacher) => who.rpc('grade_attempt', {
+      p_attempt_id: run1.attempt_id, p_manual: manual, ...(feedback === undefined ? {} : { p_feedback: feedback }),
+    });
+    const graded = must(await grade({ [essay]: 1.5 }, { [essay]: note }), 'grade');
+    const essayItem = (r) => (r.items || []).find((i) => i.question_id === essay);
+    check('chấm: lưu điểm kèm nhận xét và dấu chấm', essayItem(graded).earned === 1.5 && essayItem(graded).feedback?.comment === note.comment, JSON.stringify(essayItem(graded)));
+    const seen = must(await p1.client.rpc('get_result', { p_attempt_id: run1.attempt_id }), 'result p1');
+    check('chấm: học sinh thấy nhận xét, dấu chấm và thư mục ảnh', seen.photo_prefix === ctx.prefix && JSON.stringify(essayItem(seen).feedback.marks['aaaaaaaa.jpg'][0]) === JSON.stringify({ t: 'ok', x: 100, y: 200 }), JSON.stringify(essayItem(seen)));
+    must(await grade({ [essay]: 2 }), 'grade kiểu cũ');
+    const kept = must(await p1.client.rpc('get_result', { p_attempt_id: run1.attempt_id }), 'result p1 b');
+    check('chấm: gọi kiểu cũ (không gửi nhận xét) giữ nguyên nhận xét', essayItem(kept).feedback?.comment === note.comment && essayItem(kept).earned === 2, JSON.stringify(essayItem(kept)));
+    await expectError('chấm: nhận xét sai dạng bị từ chối', grade({}, { [essay]: 'chữ' }), 'invalid_feedback');
+    await expectError('chấm: nhận xét quá dài bị từ chối', grade({}, { [essay]: { comment: 'x'.repeat(1001) } }), 'invalid_feedback');
+    await expectError('chấm: giáo viên khác không chấm được', grade({}, {}, tq.client), 'not_found');
+    must(await teacher.from('exams').update({ show_item_results: false }).eq('id', exam), 'chỉ công bố tổng điểm');
+    const totalOnly = must(await p1.client.rpc('get_result', { p_attempt_id: run1.attempt_id }), 'result chỉ điểm');
+    check('chấm: đề chỉ công bố tổng điểm thì không lộ nhận xét', totalOnly.items.length === 0 && !JSON.stringify(totalOnly).includes(note.comment), JSON.stringify(totalOnly));
+
+    // Nhận xét mẫu
+    const saved = await teacher.from('teacher_comments').insert({ teacher_id: tp.id, body: 'Trình bày rõ ràng' });
+    check('nhận xét mẫu: giáo viên lưu được', !saved.error, saved.error?.message);
+    check('nhận xét mẫu: giáo viên khác không đọc được', must(await tq.client.from('teacher_comments').select('*'), 'đọc mẫu').length === 0);
+    await rejected('nhận xét mẫu: không ghi hộ giáo viên khác', tq.client.from('teacher_comments').insert({ teacher_id: tp.id, body: 'x' }));
+    await rejected('nhận xét mẫu: quá 300 ký tự bị từ chối', teacher.from('teacher_comments').insert({ teacher_id: tp.id, body: 'x'.repeat(301) }));
+    await rejected('nhận xét mẫu: khách không đọc được', mk().from('teacher_comments').select('*'));
+
+    // Dọn ảnh sau khi xoá lớp (bài nộp bị xoá theo)
+    must(await teacher.from('classes').delete().eq('id', cls.id), 'xoá lớp P');
+    const orphans = must(await teacher.rpc('orphan_answer_photos'), 'orphan');
+    check('dọn ảnh: xoá lớp rồi thì ảnh thành mồ côi', orphans.length === 2, JSON.stringify(orphans));
+    check('dọn ảnh: giáo viên khác không thấy', must(await tq.client.rpc('orphan_answer_photos'), 'orphan khác').length === 0);
+    must(await bucket(tp).remove(orphans), 'xoá ảnh mồ côi');
+    check('dọn ảnh: giáo viên xoá được ảnh của bài đã xoá', (await stored(folder)).length === 0 && must(await teacher.rpc('orphan_answer_photos'), 'orphan sau').length === 0);
+
+    for (const id of made) await admin.auth.admin.deleteUser(id);
+  }
+
   // Dọn dẹp dữ liệu thử nghiệm
   await admin.auth.admin.deleteUser(uidA);
   await admin.auth.admin.deleteUser(uidB);
