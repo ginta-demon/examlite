@@ -632,3 +632,74 @@ test('Word: bảng trong phương án và ý đúng sai thành bảng Word, khô
   assert.doesNotMatch(doc.replace(/<[^>]+>/g, ''), /&lt;table|math-table/);
   assert.equal((doc.match(/<w:tbl>/g) || []).length >= 3, true);
 });
+
+test('Ảnh bài làm: thu nhỏ theo cạnh dài, không phóng to ảnh nhỏ', async () => {
+  const { fitSize } = await load('photo-marks.js');
+  assert.deepEqual(fitSize(4000, 3000, 1600), { width: 1600, height: 1200 });
+  assert.deepEqual(fitSize(3000, 4000, 1600), { width: 1200, height: 1600 });
+  assert.deepEqual(fitSize(800, 600, 1600), { width: 800, height: 600 });
+  assert.deepEqual(fitSize(5000, 1, 1600), { width: 1600, height: 1 });
+});
+
+test('Dấu chấm trên ảnh: chỉ giữ nét hợp lệ, toạ độ là số trong 0..1000', async () => {
+  const { cleanMarks } = await load('photo-marks.js');
+  assert.deepEqual(cleanMarks([
+    { t: 'ok', x: 100.6, y: -5 },
+    { t: 'no', x: 2000, y: '30' },
+    { t: 'pen', p: [[0, 0], ['x', 1], [10, 20]] },
+    { t: 'pen', p: [] },
+    { t: 'ok', x: NaN, y: 1 },
+    { t: 'script', x: 1, y: 1 },
+    null,
+  ]), [{ t: 'ok', x: 101, y: 0 }, { t: 'no', x: 1000, y: 30 }, { t: 'pen', p: [[0, 0], [10, 20]] }]);
+  assert.deepEqual(cleanMarks('hỏng'), []);
+  assert.deepEqual(cleanMarks(undefined), []);
+  // Một nét quá dài hay quá nhiều nét không làm dữ liệu phình ra
+  const long = { t: 'pen', p: Array.from({ length: 5000 }, (_, i) => [i % 1000, 0]) };
+  assert.equal(cleanMarks([long])[0].p.length, 600);
+  assert.equal(cleanMarks(Array.from({ length: 1000 }, () => ({ t: 'ok', x: 1, y: 1 }))).length, 200);
+});
+
+test('Dấu chấm trên ảnh: SVG theo tỉ lệ ảnh, dữ liệu lạ không thành mã', async () => {
+  const { marksSvg } = await load('photo-marks.js');
+  const svg = marksSvg([{ t: 'pen', p: [[0, 0], [500, 1000]] }, { t: 'ok', x: 100, y: 500 }], 1.5);
+  assert.match(svg, /^<svg [^>]*viewBox="0 0 1000 1500"/);
+  assert.match(svg, /points="0,0 500,1500"/);
+  assert.equal((svg.match(/<polyline/g) || []).length, 2);
+  // Một chấm đơn vẫn nhìn thấy được
+  assert.match(marksSvg([{ t: 'pen', p: [[5, 5]] }], 1), /points="5,5 5,5"/);
+  const evil = marksSvg([{ t: 'pen', p: [['"/><script>alert(1)</script>', 1]] }, { t: 'ok', x: '"><img onerror=1>', y: 1 }], '"><x');
+  assert.doesNotMatch(evil, /script|onerror|<img|<x/);
+  assert.match(evil, /viewBox="0 0 1000 1000"/);
+});
+
+test('Dung lượng ảnh hiển thị dễ đọc', async () => {
+  const { formatBytes } = await load('photo-marks.js');
+  assert.equal(formatBytes(0), '0 KB');
+  assert.equal(formatBytes(150 * 1024), '150 KB');
+  assert.equal(formatBytes(48.25 * 1024 * 1024), '48,3 MB');
+});
+
+test('Mở máy ảnh: không tính là rời trang trong 3 phút mỗi lần và 10 phút mỗi lượt làm', async () => {
+  const { settlePick, canPickExempt } = await load('leave-exempt.js');
+  const min = 60_000;
+  assert.deepEqual(settlePick(1 * min, 0), { counted: false, usedMs: 1 * min });
+  assert.deepEqual(settlePick(3 * min, 0), { counted: false, usedMs: 3 * min });
+  // Quá 3 phút thì tính, và chỉ trừ vào phần miễn trừ tối đa của một lần
+  assert.deepEqual(settlePick(20 * min, 0), { counted: true, usedMs: 3 * min });
+  // Hết 10 phút cộng dồn thì các lần ngắn cũng bị tính
+  assert.deepEqual(settlePick(2 * min, 9 * min), { counted: true, usedMs: 11 * min });
+  assert.equal(canPickExempt(9 * min), true);
+  assert.equal(canPickExempt(10 * min), false);
+  // Đồng hồ máy bị chỉnh lùi không trả lại thời gian miễn trừ
+  assert.deepEqual(settlePick(-5 * min, 2 * min), { counted: false, usedMs: 2 * min });
+});
+
+test('Mở máy ảnh: gần hết hay hết thời gian miễn thì cảnh báo trước khi mở', async () => {
+  const { pickWarning, PICK_TOTAL_MS } = await load('leave-exempt.js');
+  assert.equal(pickWarning(0), '');
+  assert.equal(pickWarning(PICK_TOTAL_MS - 3 * 60_000), '');
+  assert.match(pickWarning(PICK_TOTAL_MS - 2 * 60_000), /còn 2 phút/i);
+  assert.match(pickWarning(PICK_TOTAL_MS - 30_000), /còn chưa đầy 1 phút/i);
+  assert.match(pickWarning(PICK_TOTAL_MS), /tính là một lần rời trang/);
+});

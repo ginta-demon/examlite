@@ -1234,3 +1234,35 @@ body.printing > :not(#print-root):not(#toast-container) { display: none !importa
 /* Học sinh: quy định thi */
 .exam-rule-note { margin: 0.25rem 0 0; font-size: 0.84rem; color: #92400e; }
 .leave-warning { border-color: #fcd34d; background: #fffbeb; color: #92400e; font-size: 0.88rem; padding: 0.7rem 0.9rem; }
+
+/* Ảnh bài giải tự luận */
+.photo-box { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; margin-top: 0.6rem; }
+.photo-list { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-start; }
+.photo-list:empty { display: none; }
+.photo-item { position: relative; display: flex; flex-direction: column; gap: 0.25rem; align-items: flex-start; }
+.photo-item.is-uploading .photo-thumb { opacity: 0.5; }
+.photo-item.is-failed .photo-thumb { outline: 2px solid #dc2626; }
+.photo-thumb { padding: 0; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #fff; cursor: zoom-in; }
+.photo-frame { display: block; position: relative; width: 132px; }
+.photo-frame img { display: block; width: 100%; height: auto; }
+.photo-marks { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #dc2626; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.photo-remove { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; }
+.photo-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #0f172a; }
+.photo-toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: center; padding: 0.5rem; background: #f8fafc; }
+.photo-toolbar .btn { min-height: 44px; }
+.photo-toolbar .btn[aria-pressed="true"] { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+.photo-stage { flex: 1; overflow: auto; display: flex; padding: 0.5rem; }
+.photo-canvas { position: relative; margin: auto; line-height: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.photo-canvas img { display: block; max-width: calc(100vw - 1rem); max-height: calc(100vh - 140px); -webkit-user-drag: none; }
+.photo-canvas.is-zoomed img { max-width: none; max-height: none; width: 220vw; }
+.photo-canvas.is-drawing { touch-action: none; cursor: crosshair; }
+.essay-tools { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.essay-comment-label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 600; }
+.essay-comment-label textarea { font: inherit; font-weight: 400; padding: 0.4rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 8px; }
+.comment-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.comment-chip { display: inline-flex; max-width: 100%; border: 1px solid #cbd5e1; border-radius: 999px; background: #fff; overflow: hidden; }
+.comment-chip button { border: 0; background: none; cursor: pointer; padding: 0.35rem 0.6rem; font-size: 0.85rem; text-align: left; }
+.comment-chip button[data-drop] { border-left: 1px solid #e2e8f0; color: #64748b; }
+.comment-save { font-size: 0.85rem; }
+.photo-warning { padding: 0.5rem 0.7rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 0.88rem; }
+.teacher-comment { white-space: pre-line; padding: 0.6rem 0.8rem; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; font-size: 0.92rem; }

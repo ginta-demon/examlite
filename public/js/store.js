@@ -67,6 +67,7 @@ const ERROR_MESSAGES = {
   not_authenticated: 'Phiên đăng nhập đã hết hạn. Hãy tải lại trang.',
   title_required: 'Vui lòng nhập tên đề thi.',
   invalid_manual_scores: 'Điểm chấm không hợp lệ.',
+  invalid_feedback: 'Nhận xét hoặc dấu chấm quá dài. Hãy rút gọn.',
   invalid_answers: 'Dữ liệu bài làm không hợp lệ.',
   answers_too_large: 'Bài làm quá lớn để lưu.',
   question_id_conflict: 'Trùng mã câu hỏi. Hãy tải lại trang rồi thử lại.',
@@ -173,7 +174,9 @@ export async function createClass(name) {
 }
 
 export async function deleteClass(classId) {
-  return unwrap(await teacher().from('classes').delete().eq('id', classId));
+  const result = unwrap(await teacher().from('classes').delete().eq('id', classId));
+  cleanupOrphanPhotos();
+  return result;
 }
 
 export async function listRoster(classId) {
@@ -358,7 +361,9 @@ export async function saveExam(draft) {
 }
 
 export async function deleteExam(examId) {
-  return unwrap(await teacher().from('exams').delete().eq('id', examId));
+  const result = unwrap(await teacher().from('exams').delete().eq('id', examId));
+  cleanupOrphanPhotos();
+  return result;
 }
 
 /* ==================== GIÁO VIÊN: GIAO ĐỀ, BÀI NỘP, THỐNG KÊ ==================== */
@@ -415,12 +420,148 @@ export async function getAttemptDetail(attemptId) {
   return unwrap(await teacher().rpc('get_attempt_detail', { p_attempt_id: attemptId }));
 }
 
-export async function gradeAttempt(attemptId, manualScores) {
-  return unwrap(await teacher().rpc('grade_attempt', { p_attempt_id: attemptId, p_manual: manualScores }));
+// feedback chỉ gửi khi database đã chạy migration ảnh bài giải
+export async function gradeAttempt(attemptId, manualScores, feedback) {
+  return unwrap(await teacher().rpc('grade_attempt', {
+    p_attempt_id: attemptId,
+    p_manual: manualScores,
+    ...(feedback ? { p_feedback: feedback } : {}),
+  }));
+}
+
+/* ==================== ẢNH BÀI GIẢI ==================== */
+
+const PHOTO_BUCKET = 'answer-photos';
+
+// Mỗi câu có 3 chỗ để ảnh; tên cố định nên máy chủ không bao giờ giữ quá 3 ảnh
+const PHOTO_SLOTS = ['1.jpg', '2.jpg', '3.jpg'];
+
+// Trả về các ảnh trong thư mục của một câu, theo thứ tự tải lên, kèm đường dẫn xem có hạn 4 giờ
+export async function loadAnswerPhotos(folder, { asTeacher = false } = {}) {
+  const bucket = (asTeacher ? teacher() : student()).storage.from(PHOTO_BUCKET);
+  const files = unwrap(await bucket.list(folder, { limit: 20 }))
+    .filter((f) => PHOTO_SLOTS.includes(f.name))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  if (!files.length) return [];
+  const signed = unwrap(await bucket.createSignedUrls(files.map((f) => folder + '/' + f.name), 4 * 3600));
+  return files
+    .map((f, i) => ({ name: f.name, size: f.metadata?.size, url: signed[i]?.signedUrl || '' }))
+    .filter((photo) => photo.url);
+}
+
+// signal: lần liệt kê trước khi tải cũng phải hủy được, nếu không ảnh kẹt mãi ở "Đang tải lên" khi mạng treo
+const listSlots = async (folder, signal) => unwrap(await student().storage.from(PHOTO_BUCKET).list(folder, { limit: 20 }, { signal }));
+const holds = (files, name, size) => files.some((f) => f.name === name && f.metadata?.size === size);
+
+// Gọi thẳng API storage thay vì qua supabase-js: cần hủy được yêu cầu đang gửi (signal), nếu không
+// một lần tải quá chậm vẫn lên tới máy chủ sau khi học sinh đã thử lại hoặc đã xóa ảnh
+async function postPhoto(path, blob, signal) {
+  const { data } = await student().auth.getSession();
+  const res = await fetch(SUPABASE_URL + '/storage/v1/object/' + PHOTO_BUCKET + '/' + path, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + (data.session?.access_token || ''), 'Content-Type': 'image/jpeg' },
+    body: blob,
+    signal,
+  });
+  if (res.ok) return;
+  const body = await res.json().catch(() => null);
+  throw new Error(body?.message || 'upload ' + res.status);
+}
+
+// Tải một ảnh vào chỗ còn trống, trả về tên đã dùng.
+// tried là chỗ của lần thử trước (lỗi mạng): ảnh có thể đã tới máy chủ dù không nhận được kết quả.
+export async function uploadAnswerPhoto(folder, blob, { tried, onSlot, signal } = {}) {
+  let previous = tried;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const files = await listSlots(folder, signal);
+    if (previous && holds(files, previous, blob.size)) return previous;
+    const used = new Set(files.map((f) => f.name));
+    const name = previous && !used.has(previous) ? previous : PHOTO_SLOTS.find((slot) => !used.has(slot));
+    if (!name) break;
+    signal?.throwIfAborted?.();
+    onSlot?.(name);
+    try {
+      await postPhoto(folder + '/' + name, blob, signal);
+      return name;
+    } catch (err) {
+      if (!/already exists|duplicate/i.test(err.message)) throw err;
+    }
+    // Chỗ đã có ảnh: là chính ảnh này (yêu cầu trước tới trễ) hoặc ảnh khác
+    if (holds(await listSlots(folder, signal), name, blob.size)) return name;
+    previous = '';
+  }
+  throw new Error('photo_limit');
+}
+
+// Bỏ một ảnh tải lỗi: nếu thật ra nó đã tới máy chủ thì xóa luôn
+export async function discardAnswerPhoto(folder, name, size) {
+  if (name && holds(await listSlots(folder), name, size)) await removeAnswerPhoto(folder + '/' + name);
+}
+
+export async function removeAnswerPhoto(path) {
+  const removed = unwrap(await student().storage.from(PHOTO_BUCKET).remove([path]));
+  if (!removed.length) throw new Error('photo_not_removed');
+}
+
+// null nghĩa là database chưa chạy migration ảnh bài giải
+export async function getPhotoContext(attemptId) {
+  const { data, error } = await student().rpc('photo_context', { p_attempt_id: attemptId });
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw error;
+  return data;
+}
+
+// null nghĩa là database chưa có chức năng ảnh
+export async function getPhotoUsage() {
+  const { data, error } = await teacher().rpc('my_photo_usage');
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw error;
+  return data;
+}
+
+export async function listExamAnswerPhotos(examId) {
+  const { data, error } = await teacher().rpc('exam_answer_photos', { p_exam_id: examId });
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw error;
+  return data;
+}
+
+export async function removeAnswerPhotos(names) {
+  for (let i = 0; i < names.length; i += 100) {
+    unwrap(await teacher().storage.from(PHOTO_BUCKET).remove(names.slice(i, i + 100)));
+  }
+}
+
+// Sau khi xóa đề, lớp hoặc gỡ giao đề: dọn ảnh không còn thuộc bài nộp nào. Lỗi thì lần xóa sau dọn tiếp.
+async function cleanupOrphanPhotos() {
+  try {
+    const { data, error } = await teacher().rpc('orphan_answer_photos');
+    if (!error && data.length) await removeAnswerPhotos(data);
+  } catch {
+    // Không ảnh hưởng đến thao tác xóa đã thành công
+  }
+}
+
+// null nghĩa là database chưa có bảng nhận xét mẫu
+export async function listTeacherComments() {
+  const { data, error } = await teacher().from('teacher_comments').select('id, body').order('created_at');
+  if (error?.code === 'PGRST205' || error?.code === '42P01') return null;
+  if (error) throw error;
+  return data;
+}
+
+export async function addTeacherComment(body) {
+  return unwrap(await teacher().from('teacher_comments').insert({ body }).select('id, body').single());
+}
+
+export async function deleteTeacherComment(id) {
+  return unwrap(await teacher().from('teacher_comments').delete().eq('id', id));
 }
 
 export async function unassignExam(assignmentId) {
-  return unwrap(await teacher().from('exam_assignments').delete().eq('id', assignmentId));
+  const result = unwrap(await teacher().from('exam_assignments').delete().eq('id', assignmentId));
+  cleanupOrphanPhotos();
+  return result;
 }
 
 export async function getExamStats(examId) {

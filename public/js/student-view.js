@@ -4,7 +4,10 @@ import {
   joinClass, listMyAssignments, startAttempt, saveProgress,
   logTabSwitch, submitAttempt, getResult, friendlyError, getRedo,
   getStudentAccount, createStudentAccount, createSeparateStudentAccount, signInStudent, signOutStudent,
+  getPhotoContext, loadAnswerPhotos,
 } from './store.js';
+import { createPhotoBox, photoThumb, openPhoto } from './answer-photos.js';
+import { canPickExempt, settlePick, pickWarning, PICK_MAX_MS } from './leave-exempt.js';
 import { accountBarHtml, bindAccountBar } from './student-account.js';
 import { renderRedoPage } from './redo-view.js';
 import { sanitizeImageUrl } from './parser.js';
@@ -20,6 +23,8 @@ import {
 const PROFILE_KEY = 'examlite_student_profile_v2';
 const SAVE_DEBOUNCE_MS = 800;
 const TAB_SWITCH_COOLDOWN_MS = 3000;
+// Thời gian miễn đếm rời trang khi mở máy ảnh, ghi lại trên máy để đóng tab rồi mở lại vẫn bị tính
+const pickKey = (attemptId) => 'examlite_photo_pick_' + attemptId;
 
 // Lượt làm bài đang mở trong trình duyệt (chỉ một lượt tại một thời điểm)
 let run = null;
@@ -64,9 +69,50 @@ function errorCard(message, backHash = '#student') {
     '<div><a class="btn btn-primary" href="' + backHash + '">← Quay lại</a></div></div>';
 }
 
+// Câu tự luận có ảnh cũng là đã làm
+function isDone(q) {
+  return isAnswered(q.type, run.answers[q.id]) || (run.photoBoxes.get(q.id)?.count() || 0) > 0;
+}
+
+function readPick(attemptId) {
+  try {
+    return { usedMs: 0, hiddenAt: 0, ...JSON.parse(localStorage.getItem(pickKey(attemptId)) || '{}') };
+  } catch {
+    return { usedMs: 0, hiddenAt: 0 };
+  }
+}
+
+function writePick(attemptId, usedMs, hiddenAt) {
+  try {
+    localStorage.setItem(pickKey(attemptId), JSON.stringify({ usedMs, hiddenAt }));
+  } catch {
+    // Trình duyệt chặn lưu trữ: chỉ giới hạn được trong lúc trang còn mở
+  }
+}
+
+// Kết thúc lần ẩn trang do mở máy ảnh (quay lại trang, hoặc mở lại đề sau khi tab bị đóng)
+function endPickExemption(current) {
+  if (!current.pickHiddenAt) return;
+  const { counted, usedMs } = settlePick(Date.now() - current.pickHiddenAt, current.pickUsedMs);
+  current.pickUsedMs = usedMs;
+  current.pickHiddenAt = 0;
+  current.pickStartedAt = 0; // mỗi lần bấm nút ảnh chỉ được miễn một lần ẩn trang
+  writePick(current.attemptId, usedMs, 0);
+  if (counted && !current.away) countLeave(current);
+}
+
+// Bài đã nộp thì không cần nhớ thời gian mở máy ảnh nữa
+function forgetPick(attemptId) {
+  try {
+    localStorage.removeItem(pickKey(attemptId));
+  } catch {
+    // Không ảnh hưởng gì
+  }
+}
+
 function countAnswered() {
   if (!run) return 0;
-  return run.questions.filter((q) => isAnswered(q.type, run.answers[q.id])).length;
+  return run.questions.filter(isDone).length;
 }
 
 /* ==================== ĐIỀU HƯỚNG ==================== */
@@ -284,8 +330,12 @@ function onBeforeUnload(event) {
 function onVisibilityChange() {
   if (!run || run.submitted) return;
   if (document.hidden) {
-    if (!run.away) countLeave(run);
+    if (run.pickStartedAt && Date.now() - run.pickStartedAt < PICK_MAX_MS && canPickExempt(run.pickUsedMs)) {
+      run.pickHiddenAt = Date.now();
+      writePick(run.attemptId, run.pickUsedMs, run.pickHiddenAt);
+    } else if (!run.away) countLeave(run);
   } else {
+    endPickExemption(run);
     showLeaveWarning(run);
     keepScreenOn(run);
   }
@@ -392,6 +442,7 @@ function endedByServer(current, message) {
   current.done = true;
   current.submitted = true;
   dropUnsent(current.attemptId);
+  forgetPick(current.attemptId);
   showToast(message, 'info');
   if (run === current) {
     stopRun();
@@ -509,6 +560,11 @@ async function startExam(container, assignmentId, password) {
     screenHeld: undefined,
     tabSwitches: data.tab_switches || 0,
     pendingWarning: false,
+    photoBoxes: new Map(), // câu tự luận -> khung ảnh, giữ lại khi vẽ lại màn làm bài
+    photoContext: undefined, // undefined: chưa hỏi; null: database chưa có chức năng ảnh
+    pickStartedAt: 0,
+    pickHiddenAt: readPick(data.attempt_id).hiddenAt,
+    pickUsedMs: readPick(data.attempt_id).usedMs,
     done: false,
     container: null,
     studentName: loadProfile().name || '',
@@ -518,6 +574,7 @@ async function startExam(container, assignmentId, password) {
   window.addEventListener('hashchange', onHashChange);
   renderTaking(container);
   if (run.dirty) scheduleSave();
+  endPickExemption(run); // tab bị đóng giữa lúc chụp ảnh: giờ mới tính
 }
 
 // Đề đảo câu: số câu được nhắc trong đề ("ở Câu 23") đổi theo số đang hiển thị
@@ -628,10 +685,64 @@ function renderTaking(container) {
   });
 
   renderMath(list);
+  mountPhotoBoxes(run, list);
   updateProgressUi();
   tick();
   clearInterval(run.timerId);
   run.timerId = setInterval(tick, 1000);
+}
+
+// Thêm khung chụp ảnh dưới mỗi câu tự luận
+async function mountPhotoBoxes(current, list) {
+  const essays = current.questions.map((q, idx) => ({ q, idx })).filter(({ q }) => q.type === 'essay');
+  if (!essays.length || current.photoContext === null) return;
+  const cards = essays.map(({ idx }) => list.querySelector('#qcard-' + idx));
+  if (!current.photoContext) {
+    try {
+      current.photoContext = await getPhotoContext(current.attemptId);
+    } catch {
+      if (run !== current) return;
+      cards.forEach((card) => {
+        const note = document.createElement('button');
+        note.type = 'button';
+        note.className = 'btn btn-outline';
+        note.textContent = 'Chưa tải được phần ảnh bài giải. Bấm để thử lại';
+        note.addEventListener('click', () => {
+          list.querySelectorAll('.photo-retry').forEach((n) => n.remove());
+          mountPhotoBoxes(current, list);
+        });
+        note.classList.add('photo-retry');
+        card?.append(note);
+      });
+      return;
+    }
+  }
+  if (run !== current || !current.photoContext || !list.isConnected) return;
+  essays.forEach(({ q }, i) => {
+    let box = current.photoBoxes.get(q.id);
+    if (!box) {
+      box = createPhotoBox({
+        folder: current.photoContext.prefix + '/' + q.id,
+        max: current.photoContext.max_photos,
+        onChange: () => { if (run === current) updateProgressUi(); },
+        onPick: () => { current.pickStartedAt = Date.now(); },
+        limitNote: () => (current.maxTabSwitches === null ? '' : pickWarning(current.pickUsedMs)),
+        // Đóng hộp chọn file mà trang không hề bị ẩn (máy tính) thì thôi miễn trừ
+        onPickEnd: () => { current.pickStartedAt = 0; },
+      });
+      current.photoBoxes.set(q.id, box);
+    }
+    cards[i]?.append(box.element);
+  });
+  updateProgressUi();
+}
+
+// Đợi ảnh đang tải lên xong trước khi nộp (quá lâu thì thôi)
+async function photosSettled(current, timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  const busy = () => [...current.photoBoxes.values()].some((box) => box.busy());
+  while (busy() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 200));
+  return !busy();
 }
 
 function setAnswer(questionId, value) {
@@ -719,8 +830,7 @@ function updateProgressUi() {
   if (bar) bar.style.width = (total ? (answered / total) * 100 : 0) + '%';
 
   run.questions.forEach((q, idx) => {
-    const value = run.answers[q.id];
-    const done = isAnswered(q.type, value);
+    const done = isDone(q);
     container.querySelectorAll('[data-progress-question="' + idx + '"]').forEach((dot) => dot.classList.toggle('is-answered', done));
   });
 }
@@ -773,19 +883,43 @@ function tick() {
 
 async function submitNow(auto) {
   if (!run || run.submitting || run.submitted) return;
+  const current = run;
+  current.submitting = true;
+  const buttons = () => current.container?.querySelectorAll('#btn-submit-exam, #btn-submit-exam-bottom') || [];
+  const release = () => {
+    current.submitting = false;
+    buttons().forEach((b) => { b.disabled = false; });
+  };
+  buttons().forEach((b) => { b.disabled = true; });
+
+  // Ảnh đang tải phải lên xong trước khi nộp: nộp rồi thì máy chủ không nhận thêm
+  if ([...current.photoBoxes.values()].some((box) => box.busy())) {
+    showToast('Đang tải ảnh bài giải, vui lòng đợi…', 'info');
+    // Không đợi quá giờ làm bài: hết giờ thì máy chủ không nhận ảnh nữa
+    const done = await photosSettled(current, auto ? 15000 : Math.min(60000, Math.max(5000, current.deadlineMs - Date.now())));
+    if (run !== current || current.done) return;
+    if (!done && !auto && !confirm('Có ảnh bài giải chưa tải lên xong. Nộp bài ngay mà không có ảnh đó?')) {
+      release();
+      return;
+    }
+  }
+
   if (!auto) {
+    if ([...current.photoBoxes.values()].some((box) => box.failed())
+      && !confirm('Có ảnh bài giải chưa tải lên được và sẽ không được chấm. Vẫn nộp bài?')) {
+      release();
+      return;
+    }
     const answered = countAnswered();
     const total = run.questions.length;
     const msg = answered < total
       ? 'Bạn mới làm ' + answered + '/' + total + ' câu. Còn ' + (total - answered) + ' câu chưa hoàn thành. Bạn có chắc chắn muốn nộp bài ngay không?'
       : 'Bạn đã trả lời tất cả câu hỏi. Xác nhận nộp bài ngay?';
-    if (!confirm(msg)) return;
+    if (!confirm(msg)) {
+      release();
+      return;
+    }
   }
-
-  const current = run;
-  current.submitting = true;
-  const container = current.container;
-  container?.querySelectorAll('#btn-submit-exam, #btn-submit-exam-bottom').forEach((b) => { b.disabled = true; });
 
   // Lưu đáp án còn lại trước khi chấm
   for (let i = 0; i < 3; i++) {
@@ -797,6 +931,7 @@ async function submitNow(auto) {
     current.submitted = true;
     current.done = true;
     dropUnsent(current.attemptId);
+    forgetPick(current.attemptId);
     preloadedResults.set(current.attemptId, result);
     clearInterval(current.timerId);
     clearTimeout(current.saveTimer);
@@ -805,8 +940,7 @@ async function submitNow(auto) {
     showToast('Đã nộp bài và chấm điểm!', 'success');
     window.location.hash = 'exam-result=' + encodeURIComponent(attemptId);
   } catch (err) {
-    current.submitting = false;
-    container?.querySelectorAll('#btn-submit-exam, #btn-submit-exam-bottom').forEach((b) => { b.disabled = false; });
+    release();
     if (/already_submitted/.test(String(err?.message || ''))) {
       current.submitted = true;
       current.done = true;
@@ -871,6 +1005,28 @@ function renderResultView(container, result) {
     window.location.hash = 'student';
   });
   showRedoBox(container, result);
+  showResultPhotos(container, result, items);
+}
+
+// Ảnh bài giải kèm dấu chấm của giáo viên
+async function showResultPhotos(container, result, items) {
+  if (!result.photo_prefix) return;
+  await Promise.all(items.filter((item) => item.type === 'essay').map(async (item) => {
+    const box = container.querySelector('[data-photos-of="' + item.question_id + '"]');
+    if (!box) return;
+    try {
+      const photos = await loadAnswerPhotos(result.photo_prefix + '/' + item.question_id);
+      if (!box.isConnected) return;
+      const answer = container.querySelector('[data-answer-of="' + item.question_id + '"]');
+      if (answer && photos.length && !String(item.user_answer || '').trim()) answer.textContent = '(Bài làm trong ảnh bên dưới)';
+      box.replaceChildren(...photos.map((photo) => {
+        const marks = item.feedback?.marks?.[photo.name] || [];
+        return photoThumb(photo.url, marks, () => openPhoto(photo.url, { marks }));
+      }));
+    } catch {
+      box.textContent = 'Chưa tải được ảnh bài giải. Hãy tải lại trang.';
+    }
+  }));
 }
 
 // Ô "Làm lại câu sai". Lỗi (ví dụ server chưa có chức năng này) thì bỏ qua, trang kết quả vẫn dùng được.
@@ -904,11 +1060,18 @@ function renderResultItem(item, idx, showSolutions) {
     '<div class="question-rich-content">' + formatRichQuestionHtml(body.text || '') + '</div>' +
     (safeImg ? '<div class="question-figure"><img src="' + safeImg + '" alt="Hình câu ' + (idx + 1) + '"></div>' : '') +
     '<div style="font-size:0.92rem;padding:0.6rem 0.8rem;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">' +
-      '<div><strong>Bài làm của bạn:</strong> ' + formatUserAnswer(item) + '</div>' +
+      '<div><strong>Bài làm của bạn:</strong> <span data-answer-of="' + escapeHtml(item.question_id) + '">' + formatUserAnswer(item) + '</span></div>' +
       (showSolutions && item.type !== 'essay'
         ? '<div style="margin-top:0.25rem;color:#15803d;"><strong>Đáp án đúng:</strong> ' + formatCorrectAnswer(item) + '</div>'
         : '') +
     '</div>' +
+    (item.type === 'essay' ? essayFeedbackHtml(item) : '') +
     (showSolutions ? explanationHtml(item, idx) : '') +
   '</div>';
+}
+
+function essayFeedbackHtml(item) {
+  const comment = String(item.feedback?.comment || '').trim();
+  return '<div class="photo-list" data-photos-of="' + escapeHtml(item.question_id) + '"></div>' +
+    (comment ? '<div class="teacher-comment"><strong>Nhận xét của giáo viên:</strong> ' + escapeHtml(comment) + '</div>' : '');
 }
