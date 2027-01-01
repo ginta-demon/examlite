@@ -30,7 +30,11 @@ Cách làm đã cân nhắc:
 - Lệnh ghi nhận rời trang gọi `fetch` trực tiếp với `keepalive`: supabase-js đọc phiên đăng nhập bất đồng bộ nên khi tải lại trang request không kịp phát đi (đã đo trên Chrome).
 - Mất mạng lúc rời trang: gửi khi có mạng lại. Lỗi khác không gửi lại, để một lần không bị đếm thành hai.
 - Mở lại địa chỉ đề (không bấm nút) khi lượt trước đã kết thúc: hỏi trước khi mở lượt mới, để không mất lượt ngoài ý muốn.
-- Mật khẩu không phân biệt hoa thường; không giới hạn số lần thử.
+- Lệnh rời trang chỉ gửi những câu chưa được xác nhận đã lưu, kèm mốc thời gian (`answers_rev`). Server gộp khi mốc mới hơn, nên máy mở cũ hay lệnh đến trễ không đè được đáp án.
+- Đề giới hạn rời trang giữ màn hình sáng (Screen Wake Lock) để điện thoại tự khóa không bị tính; máy không hỗ trợ thì báo học sinh tắt tự khóa.
+- Web chỉ gửi mốc thời gian khi database đã có migration (nhận biết qua `max_tab_switches` trong kết quả `start_attempt`).
+- Mật khẩu không phân biệt hoa thường và dạng Unicode; không giới hạn số lần thử.
+- Word: chữ có dấu trong công thức được thay bằng ký tự tạm khi qua KaTeX; đường kẻ của `array` (bảng xét dấu) không giữ được và được báo cho giáo viên.
 - Giới hạn cần nói thật: phát hiện rời trang dựa vào trình duyệt, người rành kỹ thuật vẫn vượt được; không chặn được máy thứ hai.
 
 ## 3. Gia hạn riêng từng học sinh

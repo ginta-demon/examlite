@@ -7,6 +7,9 @@ alter table public.exam_assignments
   add column max_tab_switches int check (max_tab_switches between 0 and 100),
   add column exam_password text check (char_length(exam_password) between 1 and 40);
 
+-- Mốc thay đổi mới nhất của đáp án đã lưu (đồng hồ máy học sinh), để bỏ qua lệnh đến trễ
+alter table public.attempts add column answers_rev bigint;
+
 -- =====================================================================
 -- Gia hạn riêng: đóng muộn hơn và/hoặc thêm lượt cho một học sinh
 -- =====================================================================
@@ -94,7 +97,7 @@ begin
     elsif v_type <> 'null' then
       raise exception 'invalid_rules';
     end if;
-    v_password := nullif(btrim(coalesce(p_rules ->> 'password', '')), '');
+    v_password := nullif(btrim(normalize(coalesce(p_rules ->> 'password', ''), NFC)), '');
     if char_length(v_password) > 40 then raise exception 'invalid_rules'; end if;
   end if;
 
@@ -240,7 +243,7 @@ begin
       if btrim(coalesce(p_password, '')) = '' then
         raise exception 'password_required: Đề này cần mật khẩu vào thi. Hãy tải lại trang (F5).';
       end if;
-      if lower(btrim(p_password)) <> lower(asg.exam_password) then
+      if lower(normalize(btrim(p_password), NFC)) <> lower(asg.exam_password) then
         raise exception 'wrong_password: Sai mật khẩu vào thi.';
       end if;
     end if;
@@ -313,7 +316,7 @@ grant execute on function public.start_attempt(uuid, boolean, text) to authentic
 -- Lưu đáp án tạm. Trả về hạn hiện tại để máy học sinh biết khi được gia hạn giữa giờ.
 -- p_answers = null: chỉ hỏi hạn, không ghi gì (dùng lúc đồng hồ trên máy chạm 0).
 drop function public.save_progress(uuid, jsonb);
-create function public.save_progress(p_attempt_id uuid, p_answers jsonb) returns jsonb
+create function public.save_progress(p_attempt_id uuid, p_answers jsonb, p_rev bigint default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   t public.attempts;
@@ -332,16 +335,18 @@ begin
   if t.submitted_at is not null then raise exception 'already_submitted'; end if;
   if now() > t.deadline + interval '30 seconds' then raise exception 'deadline_passed'; end if;
 
-  update public.attempts set answers = p_answers where id = p_attempt_id;
+  update public.attempts set answers = p_answers, answers_rev = coalesce(p_rev, answers_rev) where id = p_attempt_id;
   return jsonb_build_object('deadline', t.deadline);
 end $$;
-revoke execute on function public.save_progress(uuid, jsonb) from public, anon, authenticated;
-grant execute on function public.save_progress(uuid, jsonb) to authenticated;
+revoke execute on function public.save_progress(uuid, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.save_progress(uuid, jsonb, bigint) to authenticated;
 
 -- Ghi nhận học sinh rời trang làm bài. Vượt giới hạn giáo viên đặt thì nộp bài luôn.
--- Đáp án gửi kèm được lưu trước, trong cùng một lệnh, để bài nộp không thiếu câu vừa chọn.
+-- p_answers chỉ gồm các câu máy học sinh chưa được xác nhận đã lưu, gộp vào bài trong cùng lệnh để
+-- bài nộp không thiếu câu vừa chọn. Chỉ gộp khi mới hơn bản đã lưu (p_rev), nên máy đang mở cũ
+-- hay lệnh đến trễ không đè được đáp án.
 drop function public.log_tab_switch(uuid);
-create function public.log_tab_switch(p_attempt_id uuid, p_answers jsonb default null) returns jsonb
+create function public.log_tab_switch(p_attempt_id uuid, p_answers jsonb default null, p_rev bigint default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   t public.attempts;
@@ -353,14 +358,16 @@ begin
   select max_tab_switches into v_max from public.exam_assignments where id = t.assignment_id;
 
   if t.submitted_at is null then
-    if jsonb_typeof(p_answers) = 'object' and pg_column_size(p_answers) <= 200000
+    if jsonb_typeof(p_answers) = 'object' and p_rev > coalesce(t.answers_rev, 0)
+       and pg_column_size(t.answers || p_answers) <= 200000
        and now() <= t.deadline + interval '30 seconds' then
-      t.answers := p_answers;
+      t.answers := t.answers || p_answers;
+      t.answers_rev := p_rev;
     end if;
     t.tab_switches := least(t.tab_switches + 1, 999);
     if t.tab_switches > v_max then t.submitted_at := least(now(), t.deadline); end if;
     update public.attempts
-       set answers = t.answers, tab_switches = t.tab_switches, submitted_at = t.submitted_at
+       set answers = t.answers, answers_rev = t.answers_rev, tab_switches = t.tab_switches, submitted_at = t.submitted_at
      where id = t.id;
     if t.submitted_at is not null then perform public._recompute_score(t.id); end if;
   end if;
@@ -371,8 +378,8 @@ begin
     'submitted', t.submitted_at is not null
   );
 end $$;
-revoke execute on function public.log_tab_switch(uuid, jsonb) from public, anon, authenticated;
-grant execute on function public.log_tab_switch(uuid, jsonb) to authenticated;
+revoke execute on function public.log_tab_switch(uuid, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.log_tab_switch(uuid, jsonb, bigint) to authenticated;
 
 -- Đề chỉ hiện đúng/sai: còn ai được gia hạn thì đề chưa đóng, chưa cho dò đáp án
 create or replace function public._redo_open(p_exam uuid) returns boolean

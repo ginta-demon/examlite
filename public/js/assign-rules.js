@@ -19,7 +19,7 @@ export function rulesFieldsHtml(rules) {
         </select></div>
       <div class="field"><label for="assign-password">Mật khẩu vào thi</label>
         <input type="text" id="assign-password" maxlength="40" autocomplete="off" placeholder="Để trống nếu không cần" value="${escapeHtml(rules?.exam_password || '')}"></div>
-      <p class="muted assign-hint">Vượt số lần thì bài tự nộp. Chuyển tab, chuyển ứng dụng, khóa màn hình hay tải lại trang đều tính. Cách này không chặn được thiết bị thứ hai.</p>
+      <p class="muted assign-hint">Vượt số lần thì bài tự nộp. Chuyển tab, chuyển ứng dụng, khóa màn hình hay tải lại trang đều tính. Nên cho ít nhất 1–2 lần vì cuộc gọi đến cũng tính. Cách này không chặn được thiết bị thứ hai.</p>
     </fieldset>`;
 }
 

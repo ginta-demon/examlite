@@ -718,12 +718,20 @@ async function main() {
     await expectError('quy định: số lần rời trang không phải số bị từ chối', assign({ max_tab_switches: 'abc', password: '' }), 'invalid_rules');
     await expectError('quy định: mật khẩu quá dài bị từ chối', assign({ max_tab_switches: null, password: 'x'.repeat(41) }), 'invalid_rules');
 
+    // Mật khẩu có dấu: bộ gõ dạng tổ hợp và dựng sẵn là một
+    for (const [set, typed] of [['đề số', 'đề số'.normalize('NFD')], ['ôn tập'.normalize('NFD'), 'ôn tập']]) {
+      must(await assign({ password: set.normalize(set === set.normalize('NFD') ? 'NFD' : 'NFC'), max_tab_switches: null }), 'assign mật khẩu dấu');
+      const run = await start(e1, asg, typed);
+      check('mật khẩu thi: chấp nhận cùng chữ khác dạng Unicode', !run.error, run.error?.message);
+      if (!run.error) must(await e1.client.rpc('submit_attempt', { p_attempt_id: run.data.attempt_id }), 'submit nfc');
+    }
+
     // Giới hạn số lần rời trang
     must(await assign({ max_tab_switches: 1, password: '' }), 'assign giới hạn');
     check('quy định: mật khẩu rỗng là bỏ mật khẩu', (await rulesOf(asg)).exam_password === null);
     const run2 = must(await start(e2, asg), 'start e2');
     check('giới hạn rời trang: học sinh được báo giới hạn', run2.max_tab_switches === 1 && run2.tab_switches === 0, JSON.stringify([run2.max_tab_switches, run2.tab_switches]));
-    const leave = (s, id, answers) => s.client.rpc('log_tab_switch', { p_attempt_id: id, ...(answers === undefined ? {} : { p_answers: answers }) });
+    const leave = (s, id, answers, rev = Date.now()) => s.client.rpc('log_tab_switch', { p_attempt_id: id, ...(answers === undefined ? {} : { p_answers: answers }), ...(answers === undefined || rev === null ? {} : { p_rev: rev }) });
     const first = must(await leave(e2, run2.attempt_id, { [mcId]: 'B' }), 'rời trang 1');
     check('giới hạn rời trang: lần trong hạn chỉ đếm', first.tab_switches === 1 && first.max_tab_switches === 1 && first.submitted === false, JSON.stringify(first));
     const foreign = must(await leave(e1, run2.attempt_id, { [mcId]: 'A' }), 'rời trang hộ');
@@ -742,6 +750,24 @@ async function main() {
     must(await leave(e2, run2b.attempt_id, { [mcId]: 'B' }), 'rời trang sau hạn');
     const late = await attemptRow(run2b.attempt_id);
     check('giới hạn rời trang: quá hạn thì không nhận thêm đáp án', JSON.stringify(late.answers) === '{}' && Date.parse(late.submitted_at) <= Date.now() - 4 * 60_000, JSON.stringify(late));
+
+    // Báo rời trang chỉ gộp các câu chưa lưu, không bao giờ đè bản mới hơn
+    must(await assign({ max_tab_switches: 50, password: '' }), 'giới hạn rộng');
+    const run5 = must(await start(e2, asg), 'start e2 lượt 3');
+    const save = (answers, rev) => e2.client.rpc('save_progress', { p_attempt_id: run5.attempt_id, p_answers: answers, p_rev: rev });
+    const answersNow = async () => (await attemptRow(run5.attempt_id)).answers;
+    const [qa, qb] = [mcId, '00000000-0000-4000-8000-000000000001'];
+    must(await save({ [qa]: 'A' }, 100), 'lưu rev 100');
+    must(await leave(e2, run5.attempt_id, { [qb]: 'x' }, 200), 'rời trang kèm câu chưa lưu');
+    check('rời trang: gộp câu chưa lưu vào bài, giữ các câu đã lưu', (await answersNow())[qa] === 'A' && (await answersNow())[qb] === 'x', JSON.stringify(await answersNow()));
+    must(await save({ [qa]: 'B', [qb]: 'y' }, 300), 'lưu rev 300');
+    must(await leave(e2, run5.attempt_id, { [qa]: 'C' }, 200), 'lệnh cũ đến trễ');
+    check('rời trang: lệnh đến trễ không đè bản mới hơn', (await answersNow())[qa] === 'B', JSON.stringify(await answersNow()));
+    must(await leave(e2, run5.attempt_id, {}, 400), 'máy không có gì mới');
+    check('rời trang: máy không có câu mới thì không đổi bài (mở trên hai máy)', JSON.stringify(Object.keys(await answersNow()).sort()) === JSON.stringify([qa, qb].sort()), JSON.stringify(await answersNow()));
+    must(await leave(e2, run5.attempt_id, { [qa]: 'D' }, null), 'không có mốc');
+    check('rời trang: đáp án không có mốc thời gian thì bỏ qua', (await answersNow())[qa] === 'B' && (await attemptRow(run5.attempt_id)).tab_switches === 4, JSON.stringify(await attemptRow(run5.attempt_id)));
+    must(await e2.client.rpc('submit_attempt', { p_attempt_id: run5.attempt_id }), 'submit e2 lượt 3');
 
     must(await assign({ max_tab_switches: null, password: '' }), 'bỏ giới hạn');
     const run4 = must(await start(e4, asg), 'start e4');

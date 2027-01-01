@@ -509,16 +509,21 @@ export async function startAttempt(assignmentId, password) {
   }));
 }
 
-export async function saveProgress(attemptId, answers) {
-  return unwrap(await student().rpc('save_progress', { p_attempt_id: attemptId, p_answers: answers }));
+// rev: mốc thay đổi mới nhất, chỉ gửi khi database đã chạy migration kiểm soát thi
+export async function saveProgress(attemptId, answers, rev) {
+  return unwrap(await student().rpc('save_progress', {
+    p_attempt_id: attemptId,
+    p_answers: answers,
+    ...(rev ? { p_rev: rev } : {}),
+  }));
 }
 
 // answers chỉ gửi khi đề có giới hạn rời trang: server lưu rồi mới đếm, trong cùng một lệnh
 // Gọi fetch ngay, không qua supabase-js: thư viện đọc phiên đăng nhập bất đồng bộ nên khi tải lại
 // hoặc đóng trang thì request chưa kịp phát đi. keepalive giữ request sau khi trang đóng, nhưng
 // trình duyệt giới hạn thân request loại này ở 64KB nên bài quá dài thì gửi như thường.
-export async function logTabSwitch(attemptId, answers) {
-  const args = { p_attempt_id: attemptId, ...(answers ? { p_answers: answers } : {}) };
+export async function logTabSwitch(attemptId, answers, rev) {
+  const args = { p_attempt_id: attemptId, ...(answers ? { p_answers: answers, p_rev: rev } : {}) };
   const viaClient = async () => unwrap(await student().rpc('log_tab_switch', args));
   if (!studentToken) return viaClient();
   const body = JSON.stringify(args);

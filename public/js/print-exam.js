@@ -104,7 +104,7 @@ async function loadImages(variants) {
 
 async function downloadDocx(variants, meta, includeKey) {
   const images = await loadImages(variants);
-  const { files, failedFormulas, missingImages } = buildDocxFiles(variants, meta, { includeKey, katex: window.katex, images });
+  const { files, failedFormulas, simplifiedFormulas, missingImages } = buildDocxFiles(variants, meta, { includeKey, katex: window.katex, images });
   const zip = new window.JSZip();
   for (const [path, content] of Object.entries(files)) {
     if (typeof content === 'string') zip.file(path, content);
@@ -124,6 +124,7 @@ async function downloadDocx(variants, meta, includeKey) {
 
   const notes = [];
   if (failedFormulas) notes.push(failedFormulas + ' công thức giữ nguyên dạng LaTeX');
+  if (simplifiedFormulas) notes.push(simplifiedFormulas + ' công thức mất đường kẻ (bảng xét dấu...)');
   if (missingImages) notes.push(missingImages + ' hình không nhúng được');
   showToast(notes.length ? 'Đã tải file Word. Hãy kiểm tra: ' + notes.join(', ') + '.' : 'Đã tải file Word.', notes.length ? 'info' : 'success');
 }

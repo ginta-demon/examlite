@@ -259,8 +259,8 @@ async function renderHome(container, inviteCode = '') {
 /* ==================== LÀM BÀI ==================== */
 
 function stopRun() {
-  // Đề giới hạn rời trang: rời màn làm bài trong ứng dụng cũng tính một lần
-  if (run && !run.done && run.maxTabSwitches !== null) countLeave(run);
+  if (run) leaveScreen(run);
+  run?.wakeLock?.release().catch(() => {});
   if (run) {
     clearInterval(run.timerId);
     clearTimeout(run.saveTimer);
@@ -269,6 +269,7 @@ function stopRun() {
   if (run) {
     window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('hashchange', onHashChange);
   }
   run = null;
 }
@@ -282,8 +283,42 @@ function onBeforeUnload(event) {
 
 function onVisibilityChange() {
   if (!run || run.submitted) return;
-  if (document.hidden) countLeave(run);
-  else showLeaveWarning(run);
+  if (document.hidden) {
+    if (!run.away) countLeave(run);
+  } else {
+    showLeaveWarning(run);
+    keepScreenOn(run);
+  }
+}
+
+// Bấm logo hay sang trang quản trị: lượt làm vẫn mở nhưng học sinh đã rời màn làm bài
+function onHashChange() {
+  if (run && !run.submitted && !window.location.hash.startsWith('#student-exam=')) leaveScreen(run);
+}
+
+// Đề giới hạn rời trang: rời màn làm bài trong ứng dụng cũng tính, mỗi lần rời tính một lần
+function leaveScreen(current) {
+  if (current.away || current.done || current.maxTabSwitches === null) return;
+  current.away = true;
+  countLeave(current);
+}
+
+// Màn hình điện thoại tự tắt khi đang giải ra giấy cũng là rời trang, nên giữ màn hình sáng
+async function keepScreenOn(current) {
+  if (current.maxTabSwitches === null || document.hidden) return;
+  if (current.wakeLock && !current.wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (run !== current) {
+      lock.release().catch(() => {});
+      return;
+    }
+    current.wakeLock = lock;
+    current.screenHeld = true;
+  } catch {
+    current.screenHeld = false; // trình duyệt không hỗ trợ hoặc đang tiết kiệm pin
+  }
+  updateLeaveBanner(current);
 }
 
 /* ==================== RỜI TRANG ==================== */
@@ -302,11 +337,22 @@ function reportLeave(current) {
     window.addEventListener('online', () => reportLeave(current), { once: true });
     return;
   }
-  const answers = current.maxTabSwitches === null ? undefined : { ...current.answers };
-  logTabSwitch(current.attemptId, answers).then((res) => {
+  // Chỉ gửi kèm các câu chưa được xác nhận đã lưu, để không đè đáp án mới hơn (mở trên hai máy)
+  let unsaved;
+  if (current.maxTabSwitches !== null) {
+    const changed = Object.entries(current.answers)
+      .filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(current.saved[id]));
+    if (changed.length) unsaved = Object.fromEntries(changed);
+  }
+  logTabSwitch(current.attemptId, unsaved, current.rev).then((res) => {
     if (!res) return;
     if (res.submitted) {
-      if (res.max_tab_switches !== null) endedByServer(current, 'Bạn rời trang quá số lần cho phép nên bài đã được nộp.');
+      // Học sinh đang tự nộp thì luồng nộp bài tự lo
+      if (res.max_tab_switches !== null && !current.submitting) {
+        endedByServer(current, res.tab_switches > res.max_tab_switches
+          ? 'Bạn rời trang quá số lần cho phép nên bài đã được nộp.'
+          : 'Bài làm đã được nộp.');
+      }
       return;
     }
     if (res.max_tab_switches === null) return;
@@ -323,7 +369,8 @@ function leaveBannerText(current) {
   return '⚠️ Chuyển tab, chuyển ứng dụng, khóa màn hình, tải lại hay thoát trang đều tính là rời trang. ' +
     (max === 0
       ? 'Đề này không cho rời trang: rời một lần là bài tự nộp.'
-      : 'Đã rời ' + current.tabSwitches + '/' + max + ' lần, quá ' + max + ' lần là bài tự nộp.');
+      : 'Đã rời ' + current.tabSwitches + '/' + max + ' lần, quá ' + max + ' lần là bài tự nộp.') +
+    (current.screenHeld === false ? ' Máy này không giữ được màn hình sáng: hãy tắt tự khóa màn hình.' : '');
 }
 
 function updateLeaveBanner(current) {
@@ -452,6 +499,13 @@ async function startExam(container, assignmentId, password) {
     saveTimer: null,
     lastSwitchLog: 0,
     maxTabSwitches: data.max_tab_switches ?? null,
+    // Database đã chạy migration kiểm soát thi mới trả trường này (kể cả khi là null)
+    hasExamControls: data.max_tab_switches !== undefined,
+    saved: { ...saved }, // đáp án server đã xác nhận
+    rev: unsent ? Date.now() : 0,
+    away: false,
+    wakeLock: null,
+    screenHeld: undefined,
     tabSwitches: data.tab_switches || 0,
     pendingWarning: false,
     done: false,
@@ -460,6 +514,7 @@ async function startExam(container, assignmentId, password) {
   };
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('hashchange', onHashChange);
   renderTaking(container);
   if (run.dirty) scheduleSave();
 }
@@ -473,6 +528,8 @@ function relabelTaking(questions) {
 
 function renderTaking(container) {
   run.container = container;
+  run.away = false;
+  keepScreenOn(run);
   const total = run.questions.length;
 
   container.innerHTML = '<div class="stack exam-taking-root">' +
@@ -579,6 +636,7 @@ function renderTaking(container) {
 function setAnswer(questionId, value) {
   if (!run || run.submitted) return;
   run.answers[questionId] = value;
+  run.rev = Math.max(run.rev + 1, Date.now());
   run.dirty = true;
   keepUnsent(run.attemptId, run.answers);
   scheduleSave();
@@ -610,9 +668,10 @@ async function flushSave() {
   run.saving = true;
   const snapshot = JSON.parse(JSON.stringify(run.answers));
   const attemptId = run.attemptId;
-  run.savingPromise = saveProgress(attemptId, snapshot)
+  run.savingPromise = saveProgress(attemptId, snapshot, run.hasExamControls ? run.rev : undefined)
     .then((res) => {
       if (run && run.attemptId === attemptId) {
+        run.saved = snapshot;
         applyDeadline(run, res);
         // Chỉ xóa khi bản tạm đúng là bản vừa gửi: học sinh (hoặc tab khác) có thể đã chọn thêm
         if (JSON.stringify(readUnsent(attemptId)) === JSON.stringify(snapshot)) dropUnsent(attemptId);

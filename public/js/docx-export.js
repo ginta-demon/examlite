@@ -9,7 +9,9 @@ const ARROW_ACCENT = cp(0x20d7);
 const ACCENTS = new Map([
   ['→', ARROW_ACCENT], [ARROW_ACCENT, ARROW_ACCENT],
   ['^', cp(0x302)], [cp(0x2c6), cp(0x302)], ['~', cp(0x303)], [cp(0x2dc), cp(0x303)], ['˙', cp(0x307)],
+  [cp(0x2322), cp(0x23dc)], // cung AB
 ]);
+const STRIKES = [['horizontalstrike', 'm:strikeH'], ['updiagonalstrike', 'm:strikeBLTR'], ['downdiagonalstrike', 'm:strikeTLBR']];
 const OVERLINES = new Set(['‾', '¯', cp(0x2015), '_']);
 const BRACES = new Set(['⏞', '⏟']);
 const LIMIT_NAMES = new Set(['lim', 'max', 'min', 'sup', 'inf']);
@@ -154,6 +156,20 @@ function under(base, mark) {
   return '<m:limLow>' + arg('m:e', base) + arg('m:lim', mark) + '</m:limLow>';
 }
 
+const plainText = (text) => mathRun(text.replaceAll(cp(0xa0), ' '), '<m:nor/>');
+
+// \cancel, \boxed. Đường kẻ ngoài của array không có trong công thức Word nên bỏ qua.
+function enclose(node) {
+  const notation = String(node.attrs.notation || '').split(' ');
+  const inner = elements(node).map(convert).join('');
+  if (notation.includes('box')) return '<m:borderBox><m:e>' + inner + '</m:e></m:borderBox>';
+  const strikes = STRIKES.filter(([name]) => notation.includes(name));
+  if (!strikes.length) return inner;
+  const hidden = ['m:hideTop', 'm:hideBot', 'm:hideLeft', 'm:hideRight'].map((tag) => val(tag, 1)).join('');
+  return '<m:borderBox><m:borderBoxPr>' + hidden + strikes.map(([, tag]) => val(tag, 1)).join('') +
+    '</m:borderBoxPr><m:e>' + inner + '</m:e></m:borderBox>';
+}
+
 function table(node) {
   const rows = elements(node).filter((r) => r.tag === 'mtr');
   const cells = rows.map((r) => elements(r).filter((c) => c.tag === 'mtd'));
@@ -172,13 +188,16 @@ function table(node) {
 function convert(node) {
   if (node.text !== undefined) return mathRun(node.text);
   const [a, b, c] = elements(node);
+  // \underset, \overset, \mathop: KaTeX bọc cả cấu trúc trong <mi> hoặc <mo>
+  if (a && /^(mi|mo|mn|mtext)$/.test(node.tag)) return node.children.map(convert).join('');
   switch (node.tag) {
     case 'annotation': return '';
     case 'mphantom': return '';
     case 'semantics': return a ? convert(a) : '';
     case 'mrow': return row(node);
     case 'mi': return identifier(node);
-    case 'mtext': return mathRun(textOf(node), '<m:nor/>');
+    case 'mtext': return plainText(textOf(node));
+    case 'menclose': return enclose(node);
     case 'mspace': return parseFloat(node.attrs.width) > 0.1 ? mathRun(' ') : '';
     case 'mn':
     case 'mo': return mathRun(textOf(node));
@@ -201,13 +220,50 @@ function convert(node) {
   }
 }
 
-// Trả về <m:oMath> hoặc null khi công thức không đọc được
-export function latexToOmml(latex, display, katex) {
+const isNewline = (node) => node.tag === 'mspace' && node.attrs.linebreak === 'newline';
+// Đường kẻ của array (bảng xét dấu...) không có chỗ tương ứng trong công thức Word
+const LINES_RE = /(?:columnlines|rowlines)="[^"]*(?:solid|dashed)|notation="(?:left|right|top|bottom)\b/;
+
+// Các dòng cách nhau bằng \\ ở ngoài cùng thành các công thức riêng, ngắt dòng giữa chúng
+function mathLines(math) {
+  let top = math;
+  for (;;) {
+    const kids = elements(top).filter((c) => c.tag !== 'annotation');
+    if (kids.length !== 1 || !/^(semantics|mrow|mstyle)$/.test(kids[0].tag)) break;
+    top = kids[0];
+  }
+  if (!elements(top).some(isNewline)) return [elements(math).map(convert).join('')];
+  const lines = [[]];
+  for (const node of elements(top)) {
+    if (isNewline(node)) lines.push([]);
+    else lines[lines.length - 1].push(node);
+  }
+  return lines.map((children) => row({ tag: 'mrow', attrs: {}, children }));
+}
+
+// KaTeX vẽ "ế" bằng chữ e chồng hai dấu. Thay chữ có dấu bằng ký tự tạm mà KaTeX giữ nguyên
+// (âm tiết Hàn), rồi trả lại chữ gốc trong MathML.
+const ACCENTED_RE = /[À-ÖØ-öø-ɏḀ-ỹ]/g;
+function protectLetters(latex) {
+  const letters = [];
+  const source = latex.normalize('NFC').replace(ACCENTED_RE, (letter) => {
+    let i = letters.indexOf(letter);
+    if (i < 0) i = letters.push(letter) - 1;
+    return cp(0xac00 + i);
+  });
+  return { source, restore: (html) => letters.reduce((out, letter, i) => out.replaceAll(cp(0xac00 + i), letter), html) };
+}
+
+// Trả về <m:oMath> hoặc null khi công thức không đọc được. notes.simplified: công thức bị lược đường kẻ.
+export function latexToOmml(latex, display, katex, notes = {}) {
   try {
-    const html = katex.renderToString(String(latex), { output: 'mathml', displayMode: display, throwOnError: true, strict: 'ignore' });
+    const { source, restore } = protectLetters(String(latex));
+    const html = restore(katex.renderToString(source, { output: 'mathml', displayMode: display, throwOnError: true, strict: 'ignore' }));
     const math = find(parseXml(html), 'math');
-    const inner = math ? elements(math).map(convert).join('') : '';
-    return inner ? '<m:oMath>' + inner + '</m:oMath>' : null;
+    const lines = (math ? mathLines(math) : []).filter(Boolean);
+    if (!lines.length) return null;
+    notes.simplified = LINES_RE.test(html.replace(/<annotation[\s\S]*?<\/annotation>/, ''));
+    return lines.map((line) => '<m:oMath>' + line + '</m:oMath>').join(BREAK);
   } catch (err) {
     return null;
   }
@@ -238,19 +294,25 @@ function paragraph(content, { align = '', before = 0, after = 60, keepNext = fal
 
 function createContext(katex, images) {
   const media = new Map(); // src -> { id, name, base64 }
-  const stats = { failedFormulas: 0, missingImages: 0 };
+  // Đếm theo công thức và hình khác nhau, không nhân theo số mã đề
+  const failed = new Set();
+  const simplified = new Set();
+  const missing = new Set();
   let drawingId = 0;
 
   function image(src, maxEmu = MAX_IMAGE_EMU) {
     const info = images.get(src);
     if (!info) {
-      stats.missingImages++;
+      missing.add(src);
       return textRun('[Hình không nhúng được]', { italic: true });
     }
     if (!media.has(src)) media.set(src, { id: 'rImg' + (media.size + 1), name: 'image' + (media.size + 1) + '.png', base64: info.base64 });
     const item = media.get(src);
     let cx = Math.round(info.width * EMU_PER_PIXEL), cy = Math.round(info.height * EMU_PER_PIXEL);
-    if (cx > maxEmu) { cy = Math.round(cy * maxEmu / cx); cx = maxEmu; }
+    // Ảnh dọc cũng phải vừa một trang: cao tối đa bằng 5/6 bề rộng tối đa
+    const scale = Math.min(1, maxEmu / cx, (maxEmu * 5 / 6) / cy);
+    cx = Math.round(cx * scale);
+    cy = Math.round(cy * scale);
     const id = ++drawingId;
     return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
       '<wp:docPr id="' + id + '" name="Hinh ' + id + '"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
@@ -263,11 +325,13 @@ function createContext(katex, images) {
   function formula(source) {
     const display = source.startsWith('$$') || source.startsWith('\\[');
     const inner = source.slice(source.startsWith('$$') || source[0] === '\\' ? 2 : 1, source.startsWith('$$') || source[0] === '\\' ? -2 : -1);
-    const omml = latexToOmml(inner, display, katex);
+    const notes = {};
+    const omml = latexToOmml(inner, display, katex, notes);
     if (!omml) {
-      stats.failedFormulas++;
+      failed.add(source);
       return textRun(source);
     }
+    if (notes.simplified) simplified.add(source);
     return display ? BREAK + omml + BREAK : omml;
   }
 
@@ -307,6 +371,7 @@ function createContext(katex, images) {
   function dataTable(html) {
     const grid = []; // grid[r][c] = { content, span, merge }
     const rows = html.match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
+    if (!rows.length) return ''; // Word không mở được bảng không có hàng
     rows.forEach((tr, r) => {
       grid[r] = grid[r] || [];
       let c = 0;
@@ -360,6 +425,7 @@ function createContext(katex, images) {
     return out;
   }
 
+  const stats = () => ({ failedFormulas: failed.size, simplifiedFormulas: simplified.size, missingImages: missing.size });
   return { media, stats, image, rich, block, wordTable };
 }
 
@@ -370,7 +436,10 @@ function questionXml(ctx, q, number) {
   const label = textRun('Câu ' + number + '. ', { bold: true });
   let out = ctx.block(q.text, label, { before: 120, keepNext: true });
   if (q.imageUrl) out += paragraph(ctx.image(q.imageUrl), { align: 'center' });
-  if (q.type === 'multiple_choice') {
+  if (q.type === 'multiple_choice' && q.options.some((o) => TABLE_RE.test(o))) {
+    // Phương án có bảng số liệu: mỗi phương án một khối, không xếp cột
+    q.options.forEach((o, i) => { out += ctx.block(o, textRun('ABCD'[i] + '. ', { bold: true })); });
+  } else if (q.type === 'multiple_choice') {
     const longest = Math.max(...q.options.map(visualLength));
     const hasBlock = q.options.some((o) => /<table|\n|\$\$/.test(o));
     const perRow = hasBlock || longest > 34 ? 1 : longest > 14 ? 2 : 4;
@@ -380,7 +449,11 @@ function questionXml(ctx, q, number) {
     out += ctx.wordTable(grid, perRow, false);
   } else if (q.type === 'true_false') {
     for (const s of q.subItems) {
-      out += paragraph(textRun(s.key + ') ', { bold: true }) + ctx.rich(s.text) + textRun('\tĐ ☐   S ☐'), { tab: PAGE_WIDTH_TWIPS });
+      const key = textRun(s.key + ') ', { bold: true });
+      const boxes = textRun('\tĐ ☐   S ☐');
+      out += TABLE_RE.test(s.text)
+        ? ctx.block(s.text, key) + paragraph(boxes, { tab: PAGE_WIDTH_TWIPS })
+        : paragraph(key + ctx.rich(s.text) + boxes, { tab: PAGE_WIDTH_TWIPS });
     }
   } else if (q.type === 'short_answer') {
     out += paragraph(textRun('Đáp số: ..............................'));
@@ -439,6 +512,8 @@ export function buildDocxFiles(variants, meta, { includeKey = true, katex, image
   for (const q of variants[0].questions) if (!partIndex.has(q.type)) partIndex.set(q.type, partIndex.size);
   let body = variants.map((v, i) => variantXml(ctx, v, meta, partIndex, i === 0)).join('');
   if (includeKey) body += answerKeyXml(ctx, variants, meta.title);
+  // Word gộp hai bảng đứng sát nhau, và ô bảng phải kết thúc bằng một đoạn
+  body = body.replace(/<\/w:tbl>(?=<w:tbl>|<\/w:tc>|$)/g, '</w:tbl><w:p/>');
 
   const media = [...ctx.media.values()];
   const files = {
@@ -458,5 +533,5 @@ export function buildDocxFiles(variants, meta, { includeKey = true, katex, image
       '</w:body></w:document>',
   };
   for (const m of media) files['word/media/' + m.name] = { base64: m.base64 };
-  return { files, ...ctx.stats };
+  return { files, ...ctx.stats() };
 }
