@@ -305,6 +305,7 @@ begin
     'description', ex.description,
     'duration_minutes', ex.duration_minutes,
     'answers', cur.answers,
+    'answers_rev', cur.answers_rev,
     'max_tab_switches', asg.max_tab_switches,
     'tab_switches', cur.tab_switches,
     'questions', v_questions

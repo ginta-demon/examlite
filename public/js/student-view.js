@@ -502,7 +502,8 @@ async function startExam(container, assignmentId, password) {
     // Database đã chạy migration kiểm soát thi mới trả trường này (kể cả khi là null)
     hasExamControls: data.max_tab_switches !== undefined,
     saved: { ...saved }, // đáp án server đã xác nhận
-    rev: unsent ? Date.now() : 0,
+    // Đếm tiếp từ mốc server đang giữ: máy này có đồng hồ chậm hơn máy trước vẫn gửi được câu mới
+    rev: unsent ? Math.max(Date.now(), Number(data.answers_rev || 0) + 1) : Number(data.answers_rev || 0),
     away: false,
     wakeLock: null,
     screenHeld: undefined,

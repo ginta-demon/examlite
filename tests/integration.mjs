@@ -763,6 +763,8 @@ async function main() {
     must(await save({ [qa]: 'B', [qb]: 'y' }, 300), 'lưu rev 300');
     must(await leave(e2, run5.attempt_id, { [qa]: 'C' }, 200), 'lệnh cũ đến trễ');
     check('rời trang: lệnh đến trễ không đè bản mới hơn', (await answersNow())[qa] === 'B', JSON.stringify(await answersNow()));
+    // Máy thứ hai có đồng hồ chậm hơn vẫn đếm tiếp từ mốc đã lưu
+    check('làm tiếp: server trả mốc của bản đã lưu', must(await start(e2, asg), 'resume rev').answers_rev === 300);
     must(await leave(e2, run5.attempt_id, {}, 400), 'máy không có gì mới');
     check('rời trang: máy không có câu mới thì không đổi bài (mở trên hai máy)', JSON.stringify(Object.keys(await answersNow()).sort()) === JSON.stringify([qa, qb].sort()), JSON.stringify(await answersNow()));
     must(await leave(e2, run5.attempt_id, { [qa]: 'D' }, null), 'không có mốc');
